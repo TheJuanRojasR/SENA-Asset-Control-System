@@ -21,7 +21,12 @@ import { catalogRepository } from '../repositories/catalog.repository.js';
  * REGULAR = CON_FALLA del equipo reparable, DAMAGED = AVERIADO y DISPOSED = DADO_DE_BAJA.
  */
 
-const ACTIVE_RESERVATION_STATUSES = new Set(['PENDING', 'APPROVED', 'PACKED']);
+const ACTIVE_RESERVATION_STATUSES = new Set([
+  'PENDING',
+  'APPROVED',
+  'PACKED',
+  'PARTIALLY_DELIVERED',
+]);
 const COUNTED_UNIT_STATUSES = new Set(['AVAILABLE', 'RESERVED']);
 
 const toUtcDay = (value) => {
@@ -47,8 +52,10 @@ const hasOverlappingReservation = (unit, range) =>
     if (!request) return false;
     if (!ACTIVE_RESERVATION_STATUSES.has(request.status)) return false;
 
-    const startMs = toUtcDay(request.requestDate);
-    const endMs = toUtcDay(request.estimatedDate ?? request.requestDate);
+    // RN-NEG-04: el rango real es [fecha de retiro, fecha estimada de devolución];
+    // `pickupDate` llega con la migración de #130 y mientras tanto cae a `requestDate`.
+    const startMs = toUtcDay(request.pickupDate ?? request.requestDate);
+    const endMs = toUtcDay(request.estimatedDate ?? request.pickupDate ?? request.requestDate);
     return startMs <= range.toMs && endMs >= range.fromMs;
   });
 
@@ -66,6 +73,7 @@ const isPieceBlockedByParent = (unit, range) => {
   if (parent.declaredLost) return false;
   if (parent.disposalInProgress) return true;
   if (parent.status === 'DISPOSED' || parent.physicalState === 'DISPOSED') return true;
+  if (parent.status === 'MAINTENANCE') return true;
   if (parent.status === 'LOANED') return true;
   if (parent.status === 'RESERVED' && hasOverlappingReservation(parent, range)) return true;
   return false;
@@ -122,11 +130,7 @@ export const catalogService = {
     }
 
     const data = items.map((item) => {
-      const availableQty = availableQtyForItem(
-        item,
-        unitsByItem.get(item.id) || [],
-        range
-      );
+      const availableQty = availableQtyForItem(item, unitsByItem.get(item.id) || [], range);
       return {
         id: item.id,
         code: item.code,
