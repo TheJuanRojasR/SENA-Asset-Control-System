@@ -321,7 +321,8 @@ describe('Inventory endpoints', () => {
 
       const response = await request(app)
         .delete(`/api/inventory/${unit.id}`)
-        .set('Authorization', authHeader(admin));
+        .set('Authorization', authHeader(admin))
+        .send({ reason: 'Daño irreparable' });
 
       expect(response.status).toBe(200);
       expect(response.body.data.unit.status).toBe('DISPOSED');
@@ -408,10 +409,33 @@ describe('Inventory endpoints', () => {
 
       const response = await request(app)
         .delete(`/api/inventory/${unit.id}`)
-        .set('Authorization', authHeader(admin));
+        .set('Authorization', authHeader(admin))
+        .send({ reason: 'Daño irreparable' });
 
       expect(response.status).toBe(409);
       expect(response.body.success).toBe(false);
+    });
+
+    it('debe rechazar dar de baja una unidad sin motivo (RN-INV-17)', async () => {
+      const unit = await prismaTest.inventoryUnit.create({
+        data: {
+          itemId: item.id,
+          serialNumber: 'LAPTOP-001-099',
+          status: 'AVAILABLE',
+          physicalState: 'GOOD',
+        },
+      });
+
+      const response = await request(app)
+        .delete(`/api/inventory/${unit.id}`)
+        .set('Authorization', authHeader(admin))
+        .send({});
+
+      expect(response.status).toBe(400);
+      expect(response.body.success).toBe(false);
+
+      const stored = await prismaTest.inventoryUnit.findUnique({ where: { id: unit.id } });
+      expect(stored.status).toBe('AVAILABLE');
     });
   });
 
@@ -503,7 +527,7 @@ describe('Inventory endpoints', () => {
         .set('Authorization', authHeader(admin))
         .send({ itemId: item.id, serialNumber: 'SER-DUPLICADO' });
       expect(sameItem.status).toBe(409);
-      expect(JSON.stringify(sameItem.body).toLowerCase()).toContain('serial');
+      expect(sameItem.body.message || JSON.stringify(sameItem.body)).toContain('SER-DUPLICADO');
 
       const otherItem = await prismaTest.item.create({
         data: { code: 'OTRO-001', name: 'Otro elemento', categoryId: category.id },
@@ -513,6 +537,9 @@ describe('Inventory endpoints', () => {
         .set('Authorization', authHeader(admin))
         .send({ itemId: otherItem.id, serialNumber: 'SER-DUPLICADO' });
       expect(otherResponse.status).toBe(409);
+      expect(otherResponse.body.message || JSON.stringify(otherResponse.body)).toContain(
+        'SER-DUPLICADO'
+      );
 
       expect(await countUnits()).toBe(before);
     });
