@@ -158,9 +158,9 @@ export const itemRepository = {
 
   async hardDelete(id) {
     return prisma.$transaction([
-      prisma.inventoryUnit.deleteMany({ where: { itemId: id }}),
+      prisma.inventoryUnit.deleteMany({ where: { itemId: id } }),
       prisma.item.delete({ where: { id } }),
-    ])
+    ]);
   },
 
   /**
@@ -241,6 +241,7 @@ function buildWhere(filters = {}, { includeInactive = true } = {}) {
 
   if (!includeInactive) {
     where.isDeleted = false;
+    where.isActive = true;
   }
 
   if (filters.categoryId) where.categoryId = filters.categoryId;
