@@ -104,25 +104,32 @@ describe('Módulo 02 — Contraseñas', () => {
 
     it('AC-USR-04-3 — El cambio de contraseña cierra todas las sesiones, incluida la actual', async () => {
       await createInstructorViaApi(adminToken);
-      const loginResponse = await login('ltorres@misena.edu.co', INSTRUCTOR_PASSWORD);
-      const accessToken = loginResponse.body.data.accessToken;
-      const refreshToken = refreshTokenFrom(loginResponse);
+      const firstLogin = await login('ltorres@misena.edu.co', INSTRUCTOR_PASSWORD);
+      const secondLogin = await login('ltorres@misena.edu.co', INSTRUCTOR_PASSWORD);
+      const firstAccess = firstLogin.body.data.accessToken;
+      const secondAccess = secondLogin.body.data.accessToken;
+      const firstRefresh = refreshTokenFrom(firstLogin);
+      const secondRefresh = refreshTokenFrom(secondLogin);
 
       const response = await request(app)
         .patch('/api/users/me/password')
-        .set('Authorization', `Bearer ${accessToken}`)
+        .set('Authorization', `Bearer ${firstAccess}`)
         .send({ currentPassword: INSTRUCTOR_PASSWORD, newPassword: NEW_PASSWORD });
       expect(response.status).toBe(200);
 
-      const meResponse = await request(app)
-        .get('/api/auth/me')
-        .set('Authorization', `Bearer ${accessToken}`);
-      expect(meResponse.status).toBe(401);
+      for (const token of [firstAccess, secondAccess]) {
+        const meResponse = await request(app)
+          .get('/api/auth/me')
+          .set('Authorization', `Bearer ${token}`);
+        expect(meResponse.status).toBe(401);
+      }
 
-      const refreshResponse = await request(app)
-        .post('/api/auth/refresh')
-        .send({ refreshToken });
-      expect(refreshResponse.status).toBe(401);
+      for (const token of [firstRefresh, secondRefresh]) {
+        const refreshResponse = await request(app)
+          .post('/api/auth/refresh')
+          .send({ refreshToken: token });
+        expect(refreshResponse.status).toBe(401);
+      }
     });
   });
 
@@ -145,6 +152,17 @@ describe('Módulo 02 — Contraseñas', () => {
       expect(oldLogin.status).toBe(401);
       const newLogin = await login('ltorres@misena.edu.co', NEW_PASSWORD);
       expect(newLogin.status).toBe(200);
+
+      const userResponse = await request(app)
+        .get(`/api/users/${userId}`)
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(userResponse.status).toBe(200);
+      expect(userResponse.body.data.user.fullName).toBe('Laura Torres');
+      expect(userResponse.body.data.user.email).toBe('ltorres@misena.edu.co');
+      expect(userResponse.body.data.user.documentType).toBe('CC');
+      expect(userResponse.body.data.user.document).toBe('1020304050');
+      expect(userResponse.body.data.user.phone).toBe('3001234567');
+      expect(userResponse.body.data.user.shift).toBe('MORNING');
     });
 
     it('AC-USR-05-2 — El restablecimiento no envía ningún correo: se completa sin canal externo', async () => {
@@ -214,7 +232,20 @@ describe('Módulo 02 — Contraseñas', () => {
         const refresh = await request(app).post('/api/auth/refresh').send({ refreshToken: token });
         expect(refresh.status).toBe(401);
       }
+
+      const newLogin = await login('ltorres@misena.edu.co', NEW_PASSWORD);
+      expect(newLogin.status).toBe(200);
+
+      const userResponse = await request(app)
+        .get(`/api/users/${userId}`)
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(userResponse.status).toBe(200);
+      expect(userResponse.body.data.user.fullName).toBe('Laura Torres');
+      expect(userResponse.body.data.user.email).toBe('ltorres@misena.edu.co');
+      expect(userResponse.body.data.user.documentType).toBe('CC');
+      expect(userResponse.body.data.user.document).toBe('1020304050');
+      expect(userResponse.body.data.user.phone).toBe('3001234567');
+      expect(userResponse.body.data.user.shift).toBe('MORNING');
     });
   });
-
 });

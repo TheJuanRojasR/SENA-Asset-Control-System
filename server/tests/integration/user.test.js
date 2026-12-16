@@ -13,7 +13,6 @@ import { prismaTest, resetDatabase } from '../helpers/prisma.js';
 
 const ADMIN_PASSWORD = 'AdminSENA2024';
 const INSTRUCTOR_PASSWORD = 'Instructor2024';
-const NEW_PASSWORD = 'NuevaClave2026';
 
 const validInstructor = (overrides = {}) => ({
   fullName: 'Laura Torres',
@@ -47,8 +46,7 @@ async function createInstructorViaApi(adminToken, overrides = {}) {
 const countInstructors = () =>
   prismaTest.user.count({ where: { role: 'INSTRUCTOR', isDeleted: false } });
 
-const countAdmins = () =>
-  prismaTest.user.count({ where: { role: 'ADMIN', isDeleted: false } });
+const countAdmins = () => prismaTest.user.count({ where: { role: 'ADMIN', isDeleted: false } });
 
 /**
  * Fixture de historial: un instructor con una solicitud y unidades realmente entregadas
@@ -145,11 +143,13 @@ describe('Módulo 02 — Usuarios e instructores', () => {
       const response = await createInstructorViaApi(adminToken);
 
       expect(response.status).toBe(201);
+      expect(response.body.data.user.fullName).toBe('Laura Torres');
       expect(response.body.data.user.email).toBe('ltorres@misena.edu.co');
       expect(response.body.data.user.isActive).toBe(true);
       expect(response.body.data.user.documentType).toBe('CC');
       expect(response.body.data.user.document).toBe('1020304050');
       expect(response.body.data.user.phone).toBe('3001234567');
+      expect(response.body.data.user.shift).toBe('MORNING');
 
       const loginResponse = await login('ltorres@misena.edu.co', INSTRUCTOR_PASSWORD);
       expect(loginResponse.status).toBe(200);
@@ -330,12 +330,25 @@ describe('Módulo 02 — Usuarios e instructores', () => {
       expect(updateResponse.body.data.user.phone).toBe('3119998877');
       expect(updateResponse.body.data.user.fullName).toBe('Laura Torres');
 
+      const listResponse = await request(app)
+        .get('/api/users?role=INSTRUCTOR')
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(listResponse.status).toBe(200);
+      const listed = listResponse.body.data.data.find((u) => u.id === userId);
+      expect(listed).toBeDefined();
+      expect(listed.phone).toBe('3119998877');
+      expect(listed.fullName).toBe('Laura Torres');
+      expect(listed.email).toBe('ltorres@misena.edu.co');
+      expect(listed.documentType).toBe('CC');
+      expect(listed.document).toBe('1020304050');
+      expect(listed.shift).toBe('MORNING');
+
       const loginResponse = await login('ltorres@misena.edu.co', INSTRUCTOR_PASSWORD);
       expect(loginResponse.status).toBe(200);
     });
 
     it('AC-USR-02-4 — Un instructor con historial no se elimina: se desactiva y conserva su historial', async () => {
-      const created = await createInstructorViaApi(adminToken);
+      await createInstructorViaApi(adminToken);
       const instructor = await prismaTest.user.findFirst({
         where: { email: 'ltorres@misena.edu.co' },
       });
@@ -430,7 +443,7 @@ describe('Módulo 02 — Usuarios e instructores', () => {
     });
 
     it('AC-USR-03-2 — Al desactivar, la solicitud y los préstamos en curso siguen vigentes', async () => {
-      const created = await createInstructorViaApi(adminToken);
+      await createInstructorViaApi(adminToken);
       const instructor = await prismaTest.user.findFirst({
         where: { email: 'ltorres@misena.edu.co' },
       });
@@ -463,7 +476,7 @@ describe('Módulo 02 — Usuarios e instructores', () => {
     });
 
     it('AC-USR-03-3 — Un instructor desactivado sigue figurando como deudor con su estado y la fecha', async () => {
-      const created = await createInstructorViaApi(adminToken);
+      await createInstructorViaApi(adminToken);
       const instructor = await prismaTest.user.findFirst({
         where: { email: 'ltorres@misena.edu.co' },
       });
@@ -490,6 +503,8 @@ describe('Módulo 02 — Usuarios e instructores', () => {
     it('AC-USR-03-4 — El administrador puede reactivar a un instructor y este vuelve a entrar', async () => {
       const created = await createInstructorViaApi(adminToken);
       const userId = created.body.data.user.id;
+      const instructor = await prismaTest.user.findUnique({ where: { id: userId } });
+      const fixture = await createLoanFixture(instructor, { units: 1 });
 
       await request(app)
         .patch(`/api/users/${userId}/status`)
@@ -503,6 +518,17 @@ describe('Módulo 02 — Usuarios e instructores', () => {
 
       expect(reactivate.status).toBe(200);
       expect(reactivate.body.data.user.isActive).toBe(true);
+
+      const requestAfter = await prismaTest.request.findUnique({
+        where: { id: fixture.request.id },
+      });
+      expect(requestAfter.requesterId).toBe(userId);
+
+      const loansAfter = await prismaTest.requestItemUnit.findMany({
+        where: { requestItemId: fixture.requestItem.id },
+      });
+      expect(loansAfter).toHaveLength(1);
+      expect(loansAfter[0].loanedAt).not.toBeNull();
 
       const loginResponse = await login('ltorres@misena.edu.co', INSTRUCTOR_PASSWORD);
       expect(loginResponse.status).toBe(200);
@@ -530,10 +556,27 @@ describe('Módulo 02 — Usuarios e instructores', () => {
       const stored = await prismaTest.user.findUnique({ where: { id: admin.id } });
       expect(stored.isActive).toBe(true);
       expect(stored.isDeleted).toBe(false);
+
+      const activeAdmins = await prismaTest.user.count({
+        where: { role: 'ADMIN', isActive: true, isDeleted: false },
+      });
+      expect(activeAdmins).toBe(1);
+
+      const adminLogin = await login('admin@sena.edu.co', ADMIN_PASSWORD);
+      expect(adminLogin.status).toBe(200);
     });
 
     it('AC-USR-06-2 — La aplicación nunca crea administradores; el primero vive fuera de ella', async () => {
-      const before = await countAdmins();
+      const beforeAdmins = await countAdmins();
+      const beforeInstructors = await countInstructors();
+
+      // Registro sin sesión de administrador (sin credencial): rechazado sin crear nada.
+      const unauthenticated = await request(app)
+        .post('/api/users')
+        .send(validInstructor({ email: 'sin.sesion@sena.edu.co', document: '99887766' }));
+      expect(unauthenticated.status).toBe(401);
+      expect(await countAdmins()).toBe(beforeAdmins);
+      expect(await countInstructors()).toBe(beforeInstructors);
 
       const response = await request(app)
         .post('/api/users')
@@ -542,11 +585,44 @@ describe('Módulo 02 — Usuarios e instructores', () => {
 
       expect(response.status).toBe(403);
       expect(response.body.code).toBe('ADMIN_CREATION_NOT_ALLOWED');
-      expect(await countAdmins()).toBe(before);
+      expect(await countAdmins()).toBe(beforeAdmins);
 
       // El administrador creado fuera de la aplicación (seed/BD) sí puede iniciar sesión.
       const adminLogin = await login('admin@sena.edu.co', ADMIN_PASSWORD);
       expect(adminLogin.status).toBe(200);
+    });
+
+    it('sanea claves no permitidas en POST/PUT /api/users para impedir escalamiento o cambio de estado', async () => {
+      const created = await request(app)
+        .post('/api/users')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send(validInstructor({ isActive: false, isDeleted: true }));
+
+      expect(created.status).toBe(201);
+      const userId = created.body.data.user.id;
+      const storedAfterCreate = await prismaTest.user.findUnique({ where: { id: userId } });
+      expect(storedAfterCreate.isActive).toBe(true);
+      expect(storedAfterCreate.isDeleted).toBe(false);
+      expect(storedAfterCreate.role).toBe('INSTRUCTOR');
+
+      const updated = await request(app)
+        .put(`/api/users/${userId}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          phone: '3120001111',
+          role: 'ADMIN',
+          isActive: false,
+          password: 'hackedpassword',
+        });
+
+      expect(updated.status).toBe(200);
+      const storedAfterUpdate = await prismaTest.user.findUnique({ where: { id: userId } });
+      expect(storedAfterUpdate.phone).toBe('3120001111');
+      expect(storedAfterUpdate.role).toBe('INSTRUCTOR');
+      expect(storedAfterUpdate.isActive).toBe(true);
+
+      const loginResponse = await login('ltorres@misena.edu.co', INSTRUCTOR_PASSWORD);
+      expect(loginResponse.status).toBe(200);
     });
   });
 });
