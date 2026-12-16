@@ -197,7 +197,11 @@ export const requestService = {
       for (const line of newLines) {
         const item = await itemRepository.findById(line.itemId);
         if (!item) {
-          throw new AppError(`Ítem no encontrado: ${line.itemId}`, HTTP_STATUS.NOT_FOUND, 'ITEM_NOT_FOUND');
+          throw new AppError(
+            `Ítem no encontrado: ${line.itemId}`,
+            HTTP_STATUS.NOT_FOUND,
+            'ITEM_NOT_FOUND'
+          );
         }
         if (!item.isActive) {
           throw new AppError(
@@ -209,7 +213,7 @@ export const requestService = {
         itemsById.set(line.itemId, item);
 
         const available = item.isConsumable
-          ? item.stock ?? 0
+          ? (item.stock ?? 0)
           : await countAvailableUnitsForRange(line.itemId, range, tx, {
               ignoreRequestId: id,
             });
@@ -540,52 +544,27 @@ export const requestService = {
           });
         }
 
-        // RN-INV-02/24: comprobar la completitud funcional del compuesto asignado.
+        // RN-INV-02/24: comprobar recursivamente la completitud funcional del compuesto asignado
+        // considerando solo piezas libres para esta solicitud o rango (sin reservas solapadas ajenas).
         const components = await itemRepository.findComponents(requestItem.itemId);
         if (components.length > 0) {
-          const parents = await tx.inventoryUnit.findMany({
+          const parentAssignments = await tx.requestItemUnit.findMany({
             where: {
-              id: {
-                in: requestItem.assignedUnits
-                  .map((assignment) => assignment.inventoryUnitId)
-                  .filter(Boolean),
-              },
-              itemId: requestItem.itemId,
-              parentUnitId: null,
+              requestItemId: requestItem.id,
+              returnedAt: null,
+              lostAt: null,
+              inventoryUnit: { itemId: requestItem.itemId, parentUnitId: null },
             },
-            include: {
-              childUnits: {
-                where: { status: { in: ['AVAILABLE', 'RESERVED'] }, declaredLost: false },
-                select: { id: true, itemId: true },
-              },
-            },
+            include: { inventoryUnit: true },
           });
 
-          const presentByItem = new Map();
-          for (const parent of parents) {
-            const counts = new Map();
-            for (const child of parent.childUnits) {
-              counts.set(child.itemId, (counts.get(child.itemId) || 0) + 1);
-            }
-            presentByItem.set(parent.id, counts);
-          }
-
-          for (const parent of parents) {
-            const counts = presentByItem.get(parent.id) || new Map();
-            for (const component of components) {
-              const presentQty = counts.get(component.childItemId) || 0;
-              if (presentQty >= (component.quantity ?? 1)) continue;
-              if (component.isRequired) {
-                throw new AppError(
-                  `El conjunto ${parent.id} no tiene el componente obligatorio ${component.childItem?.name ?? component.childItemId}`,
-                  HTTP_STATUS.CONFLICT,
-                  'INCOMPLETE_ASSEMBLY'
-                );
-              }
-              packingNotes.push(
-                `Falta componente opcional: ${component.childItem?.name ?? component.childItemId}`
-              );
-            }
+          for (const assignment of parentAssignments) {
+            await verifyAssemblyCompletenessForPacking(assignment.inventoryUnit, {
+              requestId: id,
+              range,
+              tx,
+              packingNotes,
+            });
           }
         }
       }
@@ -952,17 +931,6 @@ async function releaseAssignedUnits(requestId, tx) {
   }
 }
 
-/**
- * Cuenta las unidades padre asignadas a un ítem de solicitud.
- * En ítems compuestos los hijos también quedan asignados; solo las unidades
- * del propio ítem cuentan para la cantidad solicitada.
- */
-function countAssignedParentUnits(requestItem) {
-  return requestItem.assignedUnits.filter(
-    (assignment) => assignment.inventoryUnit?.itemId === requestItem.itemId
-  ).length;
-}
-
 async function generateRequestCode({ tx } = {}) {
   const now = new Date();
   const yyyymmdd = now.toISOString().slice(0, 10).replace(/-/g, '');
@@ -1084,4 +1052,86 @@ function unitIsFreeForRange(unit, range, { ignoreRequestId = null } = {}) {
 async function countAvailableUnitsForRange(itemId, range, tx, { ignoreRequestId = null } = {}) {
   const units = await requestRepository.findUnitsForRange(itemId, { tx });
   return units.filter((unit) => unitIsFreeForRange(unit, range, { ignoreRequestId })).length;
+}
+
+/**
+ * RN-INV-02/24/27: verifica recursivamente la completitud de un conjunto al empacarlo.
+ * Una pieza comprometida por otra solicitud en un rango solapado no cuenta como disponible.
+ */
+async function verifyAssemblyCompletenessForPacking(
+  parentUnit,
+  { requestId, range, tx, packingNotes, visited = new Set() }
+) {
+  if (!parentUnit || visited.has(parentUnit.id)) return;
+  visited.add(parentUnit.id);
+
+  const components = await itemRepository.findComponents(parentUnit.itemId);
+  if (components.length === 0) return;
+
+  const childUnits = await tx.inventoryUnit.findMany({
+    where: {
+      parentUnitId: parentUnit.id,
+      status: { in: ['AVAILABLE', 'RESERVED'] },
+      declaredLost: false,
+      disposalInProgress: false,
+    },
+    include: {
+      requestItemUnits: {
+        where: { returnedAt: null, lostAt: null },
+        select: {
+          requestItem: {
+            select: {
+              request: {
+                select: {
+                  id: true,
+                  status: true,
+                  pickupDate: true,
+                  requestDate: true,
+                  estimatedDate: true,
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+
+  const presentChildren = childUnits.filter((child) => {
+    const reservedForThisRequest = (child.requestItemUnits || []).some(
+      (assignment) => assignment.requestItem?.request?.id === requestId
+    );
+    if (reservedForThisRequest) return true;
+    return !unitHasOverlappingReservation(child, range, requestId);
+  });
+
+  const counts = new Map();
+  for (const child of presentChildren) {
+    counts.set(child.itemId, (counts.get(child.itemId) || 0) + 1);
+  }
+
+  for (const component of components) {
+    const presentQty = counts.get(component.childItemId) || 0;
+    if (presentQty >= (component.quantity ?? 1)) continue;
+    if (component.isRequired) {
+      throw new AppError(
+        `El conjunto ${parentUnit.id} no tiene el componente obligatorio ${component.childItem?.name ?? component.childItemId}`,
+        HTTP_STATUS.CONFLICT,
+        'INCOMPLETE_ASSEMBLY'
+      );
+    }
+    packingNotes.push(
+      `Falta componente opcional: ${component.childItem?.name ?? component.childItemId}`
+    );
+  }
+
+  for (const child of presentChildren) {
+    await verifyAssemblyCompletenessForPacking(child, {
+      requestId,
+      range,
+      tx,
+      packingNotes,
+      visited: new Set(visited),
+    });
+  }
 }
