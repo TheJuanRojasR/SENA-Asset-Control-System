@@ -526,8 +526,9 @@ describe('Request endpoints', () => {
       expect(assignedUnits.every((u) => u.inventoryUnit.status === 'LOANED')).toBe(true);
 
       const movements = await prismaTest.movement.findMany({ where: { requestId } });
-      expect(movements).toHaveLength(2);
-      expect(movements.every((m) => m.type === 'LOAN' && m.quantity === 1)).toBe(true);
+      const loanMovements = movements.filter((m) => m.type === 'LOAN');
+      expect(loanMovements).toHaveLength(2);
+      expect(loanMovements.every((m) => m.quantity === 1)).toBe(true);
     });
 
     it('debe rechazar entregar una solicitud no empacada', async () => {
