@@ -48,7 +48,11 @@ export const itemService = {
 
     const exists = await itemRepository.findByCode(data.code);
     if (exists) {
-      throw new AppError('Ya existe un ítem con ese código', HTTP_STATUS.CONFLICT, 'ITEM_CODE_EXISTS');
+      throw new AppError(
+        'Ya existe un ítem con ese código',
+        HTTP_STATUS.CONFLICT,
+        'ITEM_CODE_EXISTS'
+      );
     }
 
     const { components, initialQty = 0, isConsumable = false, ...rest } = data;
@@ -100,23 +104,47 @@ export const itemService = {
       throw new AppError('Ítem no encontrado', HTTP_STATUS.NOT_FOUND, 'ITEM_NOT_FOUND');
     }
 
-    const { components, ...itemData } = data;
+    const { components } = data;
+    const itemData = {};
+    for (const key of [
+      'code',
+      'name',
+      'description',
+      'categoryId',
+      'minStock',
+      'unit',
+      'imageUrl',
+    ]) {
+      if (data[key] !== undefined) {
+        itemData[key] = data[key];
+      }
+    }
     await validateComponents(id, components);
 
     if (components) {
       // RN-INV-35 / AC-ITE-05-3: con unidades ensambladas no se puede quitar un
-      // componente; agregar siempre se permite.
+      // componente ni reducir su cantidad; agregar siempre se permite.
       const currentComponents = await itemRepository.findComponents(id);
-      const nextIds = new Set(components.map((component) => component.childItemId));
-      const removedIds = currentComponents
-        .filter((component) => !nextIds.has(component.childItemId))
+      const nextQuantities = new Map();
+      for (const component of components) {
+        const qty = component.quantity ?? 1;
+        nextQuantities.set(
+          component.childItemId,
+          (nextQuantities.get(component.childItemId) ?? 0) + qty
+        );
+      }
+      const affectedIds = currentComponents
+        .filter((component) => {
+          const nextQty = nextQuantities.get(component.childItemId) ?? 0;
+          return nextQty < component.quantity;
+        })
         .map((component) => component.childItemId);
 
-      if (removedIds.length > 0) {
+      if (affectedIds.length > 0) {
         const assembled = await prisma.inventoryUnit.count({
           where: {
             itemId: id,
-            childUnits: { some: { itemId: { in: removedIds } } },
+            childUnits: { some: { itemId: { in: affectedIds } } },
           },
         });
         if (assembled > 0) {
@@ -132,7 +160,11 @@ export const itemService = {
     if (itemData.code) {
       const exists = await itemRepository.findByCode(itemData.code, id);
       if (exists) {
-        throw new AppError('Ya existe un ítem con ese código', HTTP_STATUS.CONFLICT, 'ITEM_CODE_EXISTS');
+        throw new AppError(
+          'Ya existe un ítem con ese código',
+          HTTP_STATUS.CONFLICT,
+          'ITEM_CODE_EXISTS'
+        );
       }
     }
 
@@ -218,22 +250,27 @@ export const itemService = {
     await itemRepository.deactivate(id);
     return { message: 'Ítem dado de baja correctamente' };
   },
-
 };
-
-
 
 async function validateComponents(parentItemId, components) {
   if (!components || components.length === 0) return;
 
   for (const component of components) {
     if (parentItemId && component.childItemId === parentItemId) {
-      throw new AppError('Un ítem no puede ser componente de sí mismo', HTTP_STATUS.BAD_REQUEST, 'SELF_COMPONENT');
+      throw new AppError(
+        'Un ítem no puede ser componente de sí mismo',
+        HTTP_STATUS.BAD_REQUEST,
+        'SELF_COMPONENT'
+      );
     }
 
     const child = await itemRepository.findById(component.childItemId);
     if (!child) {
-      throw new AppError(`Ítem componente no encontrado: ${component.childItemId}`, HTTP_STATUS.NOT_FOUND, 'COMPONENT_NOT_FOUND');
+      throw new AppError(
+        `Ítem componente no encontrado: ${component.childItemId}`,
+        HTTP_STATUS.NOT_FOUND,
+        'COMPONENT_NOT_FOUND'
+      );
     }
 
     // RN-INV-41 / AC-ITE-03-8: la composición no puede formar ciclos ni directos ni
@@ -279,7 +316,6 @@ async function calculateStock(item) {
   if (item.isConsumable) return item.stock ?? 0;
   return itemRepository.countAvailableUnits(item.id);
 }
-
 
 /**
  * Enriquece un ítem con su disponibilidad efectiva.
