@@ -54,13 +54,23 @@ export const userService = {
 
     const exists = await userRepository.existsActiveEmail(data.email);
     if (exists) {
-      throw new AppError('Ya existe un usuario con ese correo', HTTP_STATUS.CONFLICT, 'EMAIL_EXISTS');
+      throw new AppError(
+        'Ya existe un usuario con ese correo',
+        HTTP_STATUS.CONFLICT,
+        'EMAIL_EXISTS'
+      );
     }
 
-    const { password, role, ...userData } = data;
+    const { password, fullName, email, shift, documentType, document, phone, imageUrl } = data;
     const passwordHash = await hashPassword(password);
     const user = await userRepository.create({
-      ...userData,
+      fullName,
+      email,
+      shift,
+      documentType,
+      document,
+      phone,
+      ...(imageUrl !== undefined ? { imageUrl } : {}),
       role: 'INSTRUCTOR',
       passwordHash,
     });
@@ -106,8 +116,23 @@ export const userService = {
       }
     }
 
+    const allowedFields = {};
+    for (const key of [
+      'fullName',
+      'email',
+      'shift',
+      'documentType',
+      'document',
+      'phone',
+      'imageUrl',
+    ]) {
+      if (data[key] !== undefined) {
+        allowedFields[key] = data[key];
+      }
+    }
+
     // AC-USR-02-3: la edición del padrón no toca la contraseña ni la sesión.
-    const user = await userRepository.update(id, data);
+    const user = await userRepository.update(id, allowedFields);
     return { user: publicUserFields(user) };
   },
 
@@ -144,7 +169,10 @@ export const userService = {
     if (!user) throw userNotFound();
 
     const passwordHash = await hashPassword(newPassword);
-    const updated = await userRepository.updatePasswordAndInvalidateSessions(targetId, passwordHash);
+    const updated = await userRepository.updatePasswordAndInvalidateSessions(
+      targetId,
+      passwordHash
+    );
 
     return { user: publicUserFields(updated) };
   },
@@ -186,8 +214,7 @@ export const userService = {
       return {
         user: publicUserFields(updated),
         deactivated: true,
-        message:
-          'El instructor tiene historial: se desactivó en lugar de eliminarse',
+        message: 'El instructor tiene historial: se desactivó en lugar de eliminarse',
       };
     }
 
