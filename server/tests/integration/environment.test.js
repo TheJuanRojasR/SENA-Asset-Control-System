@@ -47,7 +47,6 @@ async function createEnvironmentRecord(overrides = {}) {
   const code = overrides.code || nextCode();
   return prismaTest.environment.create({
     data: {
-      code,
       name: overrides.name || `Ambiente ${code}`,
       location: overrides.location,
       isActive: true,
@@ -83,8 +82,7 @@ async function createUnitRecord(itemId, environmentId, serialNumber) {
   });
 }
 
-const countEnvironments = () =>
-  prismaTest.environment.count({ where: { isDeleted: false } });
+const countEnvironments = () => prismaTest.environment.count({ where: { isDeleted: false } });
 
 describe('Módulo 03 — Ambientes', () => {
   beforeEach(async () => {
@@ -111,9 +109,7 @@ describe('Módulo 03 — Ambientes', () => {
       const environmentId = response.body.data.environment.id;
       expect(response.body.data.environment.name).toBe('Ambiente 205');
 
-      const listResponse = await request(app)
-        .get('/api/environments')
-        .set('Authorization', token);
+      const listResponse = await request(app).get('/api/environments').set('Authorization', token);
       expect(listResponse.body.data.data.some((row) => row.id === environmentId)).toBe(true);
 
       // Elegible: una unidad nueva puede registrarse con esa ubicación.
@@ -185,15 +181,27 @@ describe('Módulo 03 — Ambientes', () => {
       const second = await createEnvironmentRecord({ code: 'AMB-002', name: 'Ambiente 205' });
 
       for (const token of [adminToken, instructorToken]) {
-        const response = await request(app)
-          .get('/api/environments')
-          .set('Authorization', token);
+        const response = await request(app).get('/api/environments').set('Authorization', token);
         expect(response.status).toBe(200);
         const ids = response.body.data.data.map((row) => row.id).sort();
         expect(ids).toEqual([first.id, second.id].sort());
         const names = response.body.data.data.map((row) => row.name);
         expect(names).toEqual(expect.arrayContaining(['Ambiente 104', 'Ambiente 205']));
       }
+
+      // Elegible: cualquiera de los ambientes devueltos por el GET sirve como ubicación de una unidad.
+      const listResponse = await request(app)
+        .get('/api/environments')
+        .set('Authorization', adminToken);
+      const selected = listResponse.body.data.data.find((row) => row.name === 'Ambiente 205');
+      expect(selected).toBeDefined();
+      const item = await createItemRecord();
+      const unitResponse = await request(app)
+        .post('/api/inventory')
+        .set('Authorization', adminToken)
+        .send({ itemId: item.id, environmentId: selected.id });
+      expect(unitResponse.status).toBe(201);
+      expect(unitResponse.body.data.unit.environmentId).toBe(selected.id);
     });
 
     it('AC-AMB-02-2 — Se informa cuántas unidades hay en cada ambiente', async () => {
@@ -211,9 +219,7 @@ describe('Módulo 03 — Ambientes', () => {
 
       const empty = await createEnvironmentRecord({ code: 'AMB-003', name: 'Ambiente 307' });
 
-      const response = await request(app)
-        .get('/api/environments')
-        .set('Authorization', token);
+      const response = await request(app).get('/api/environments').set('Authorization', token);
 
       const firstRow = response.body.data.data.find((row) => row.id === first.id);
       const secondRow = response.body.data.data.find((row) => row.id === second.id);
@@ -264,9 +270,7 @@ describe('Módulo 03 — Ambientes', () => {
 
       expect(response.status).toBe(409);
 
-      const listResponse = await request(app)
-        .get('/api/environments')
-        .set('Authorization', token);
+      const listResponse = await request(app).get('/api/environments').set('Authorization', token);
       expect(listResponse.body.data.data.some((row) => row.id === environment.id)).toBe(true);
       const listed = listResponse.body.data.data.find((row) => row.id === environment.id);
       expect(listed.unitsCount).toBe(2);
@@ -286,9 +290,16 @@ describe('Módulo 03 — Ambientes', () => {
         .set('Authorization', token);
       expect(response.status).toBe(409);
 
-      const listResponse = await request(app)
-        .get('/api/environments')
-        .set('Authorization', token);
+      // El código del ambiente base tampoco se puede alterar para eludir la protección.
+      const codeChangeResponse = await request(app)
+        .put(`/api/environments/${base.id}`)
+        .set('Authorization', token)
+        .send({ code: '999' });
+      expect(codeChangeResponse.status).toBe(409);
+      const baseAfter = await prismaTest.environment.findUnique({ where: { id: base.id } });
+      expect(baseAfter.code).toBe('104');
+
+      const listResponse = await request(app).get('/api/environments').set('Authorization', token);
       expect(listResponse.body.data.data.some((row) => row.id === base.id)).toBe(true);
 
       // Una unidad registrada después del intento sigue teniendo el ambiente base como
@@ -311,28 +322,35 @@ describe('Módulo 03 — Ambientes', () => {
       const { token } = await createAdminAndLogin();
       const environment = await createEnvironmentRecord({ code: 'AMB-205', name: 'Ambiente 205' });
       const item = await createItemRecord();
-      const unit = await createUnitRecord(item.id, environment.id, 'SN-205-1');
+      const units = [
+        await createUnitRecord(item.id, environment.id, 'SN-205-1'),
+        await createUnitRecord(item.id, environment.id, 'SN-205-2'),
+      ];
 
       const response = await request(app)
         .put(`/api/environments/${environment.id}`)
         .set('Authorization', token)
         .send({ name: 'Ambiente 206' });
       expect(response.status).toBe(200);
+      expect(response.body.data.environment.unitsCount).toBe(2);
 
-      const listResponse = await request(app)
-        .get('/api/environments')
-        .set('Authorization', token);
+      const listResponse = await request(app).get('/api/environments').set('Authorization', token);
       const names = listResponse.body.data.data.map((row) => row.name);
       expect(names).toContain('Ambiente 206');
       expect(names).not.toContain('Ambiente 205');
 
-      const unitAfter = await prismaTest.inventoryUnit.findUnique({ where: { id: unit.id } });
-      expect(unitAfter.environmentId).toBe(environment.id);
+      const unitsAfter = await prismaTest.inventoryUnit.findMany({
+        where: { id: { in: units.map((unit) => unit.id) } },
+      });
+      expect(unitsAfter).toHaveLength(2);
+      unitsAfter.forEach((unit) => expect(unit.environmentId).toBe(environment.id));
 
-      const unitResponse = await request(app)
-        .get(`/api/inventory/${unit.id}`)
-        .set('Authorization', token);
-      expect(unitResponse.body.data.unit.environment.name).toBe('Ambiente 206');
+      for (const unit of units) {
+        const unitResponse = await request(app)
+          .get(`/api/inventory/${unit.id}`)
+          .set('Authorization', token);
+        expect(unitResponse.body.data.unit.environment.name).toBe('Ambiente 206');
+      }
 
       // Renombrar al mismo nombre que ya tiene no compite consigo mismo.
       const sameNameResponse = await request(app)
@@ -340,6 +358,7 @@ describe('Módulo 03 — Ambientes', () => {
         .set('Authorization', token)
         .send({ name: 'Ambiente 206' });
       expect(sameNameResponse.status).toBe(200);
+      expect(sameNameResponse.body.data.environment.unitsCount).toBe(2);
     });
 
     it('AC-AMB-04-2 — Editar el nombre a uno que ya existe se rechaza y nada cambia', async () => {
