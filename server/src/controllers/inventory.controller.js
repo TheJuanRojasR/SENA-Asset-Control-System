@@ -39,7 +39,7 @@ export const inventoryController = {
     const result = await inventoryService.disposeInventoryUnit(
       Number(req.params.id),
       req.user.userId,
-      req.body?.reason || 'Baja de unidad'
+      req.body.reason
     );
     successResponse(res, result, result.message);
   }),

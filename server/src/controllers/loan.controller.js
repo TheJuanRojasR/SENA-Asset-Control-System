@@ -4,7 +4,7 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 
 export const loanController = {
   list: asyncHandler(async (req, res) => {
-    const result = await loanService.listLoans(req.user, req.query, {
+    const result = await loanService.listLoans(req.user, {
       page: Number(req.query.page) || 1,
       limit: Number(req.query.limit) || 20,
     });
