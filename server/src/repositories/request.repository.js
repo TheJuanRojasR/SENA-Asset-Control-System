@@ -107,6 +107,7 @@ export const requestSelect = {
           inventoryUnit: {
             select: {
               id: true,
+              itemId: true,
               serialNumber: true,
               status: true,
               physicalState: true,
@@ -231,7 +232,40 @@ export const requestRepository = {
             declaredLost: true,
           },
         },
-        childUnits: { where: { status: 'AVAILABLE' }, select: { id: true, itemId: true } },
+        childUnits: {
+          where: {
+            status: { in: ['AVAILABLE', 'RESERVED'] },
+            disposalInProgress: false,
+            declaredLost: false,
+          },
+          select: {
+            id: true,
+            itemId: true,
+            status: true,
+            physicalState: true,
+            disposalInProgress: true,
+            declaredLost: true,
+            parentUnitId: true,
+            requestItemUnits: {
+              where: { returnedAt: null, lostAt: null },
+              select: {
+                requestItem: {
+                  select: {
+                    request: {
+                      select: {
+                        id: true,
+                        status: true,
+                        pickupDate: true,
+                        requestDate: true,
+                        estimatedDate: true,
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
         requestItemUnits: {
           where: { returnedAt: null, lostAt: null },
           select: {
@@ -243,7 +277,6 @@ export const requestRepository = {
                     status: true,
                     pickupDate: true,
                     requestDate: true,
-                    pickupDate: true,
                     estimatedDate: true,
                   },
                 },
