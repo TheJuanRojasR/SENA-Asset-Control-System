@@ -79,7 +79,11 @@ describe('Dashboard endpoints', () => {
     await prismaTest.$disconnect();
   });
 
-  const createRequestRecord = ({ status = 'PENDING', requesterId = instructor.id, createdAt } = {}) => {
+  const createRequestRecord = ({
+    status = 'PENDING',
+    requesterId = instructor.id,
+    createdAt,
+  } = {}) => {
     requestSeq += 1;
     return prismaTest.request.create({
       data: {
@@ -95,10 +99,30 @@ describe('Dashboard endpoints', () => {
     request(app).get(`/api/dashboard/${role}`).set('Authorization', authHeader(user));
 
   it('AC-PAN-01-1 — El panel informa los instructores activos y no los inactivos', async () => {
-    await createUser({ email: 'act1@sena.edu.co', fullName: 'Activo 1', role: 'INSTRUCTOR', isActive: true });
-    await createUser({ email: 'act2@sena.edu.co', fullName: 'Activo 2', role: 'INSTRUCTOR', isActive: true });
-    await createUser({ email: 'inact1@sena.edu.co', fullName: 'Inactivo 1', role: 'INSTRUCTOR', isActive: false });
-    await createUser({ email: 'inact2@sena.edu.co', fullName: 'Inactivo 2', role: 'INSTRUCTOR', isActive: false });
+    await createUser({
+      email: 'act1@sena.edu.co',
+      fullName: 'Activo 1',
+      role: 'INSTRUCTOR',
+      isActive: true,
+    });
+    await createUser({
+      email: 'act2@sena.edu.co',
+      fullName: 'Activo 2',
+      role: 'INSTRUCTOR',
+      isActive: true,
+    });
+    await createUser({
+      email: 'inact1@sena.edu.co',
+      fullName: 'Inactivo 1',
+      role: 'INSTRUCTOR',
+      isActive: false,
+    });
+    await createUser({
+      email: 'inact2@sena.edu.co',
+      fullName: 'Inactivo 2',
+      role: 'INSTRUCTOR',
+      isActive: false,
+    });
 
     const response = await getDashboard('admin', admin);
     expect(response.status).toBe(200);
@@ -131,9 +155,7 @@ describe('Dashboard endpoints', () => {
 
     const response = await getDashboard('admin', admin);
     expect(response.body.data.dashboard.catalogItems).toBe(catalog.body.data.meta.total);
-    expect(response.body.data.dashboard.catalogItems).not.toBe(
-      catalog.body.data.data.length
-    );
+    expect(response.body.data.dashboard.catalogItems).not.toBe(catalog.body.data.data.length);
   });
 
   it('AC-PAN-01-3 — El panel cuenta solo solicitudes PENDING', async () => {
