@@ -18,7 +18,7 @@ const damageStateInput = z
   })
   .transform((value) => ({ SIN_DAÑO: 'SIN_DANO', DAÑADO: 'DANADO' })[value] || value);
 
-const newReturnUnitsSchema = z.object({
+export const returnUnitsSchema = z.object({
   requestId: z.number().int().positive().optional(),
   returns: z
     .array(
@@ -35,14 +35,6 @@ const newReturnUnitsSchema = z.object({
     )
     .min(1, 'Debe indicar al menos una unidad'),
 });
-
-// Compatibilidad temporal mientras #108 migra loan.service/loan.controller al contrato por serial.
-const legacyReturnUnitsSchema = z.object({
-  unitIds: z.array(z.number().int().positive()).min(1),
-  physicalStateReturned: z.enum(['GOOD', 'REGULAR', 'DAMAGED', 'DISPOSED']).optional(),
-});
-
-export const returnUnitsSchema = z.union([newReturnUnitsSchema, legacyReturnUnitsSchema]);
 
 export const listReturnsQuerySchema = z.object({
   serialNumber: z.string().optional(),
