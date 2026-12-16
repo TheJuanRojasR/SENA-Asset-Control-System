@@ -67,7 +67,13 @@ export const loanRepository = {
 
   async registerReturn(
     id,
-    { returnedById, physicalStateReturned, returnFunctioning, returnDamageState, returnDescription },
+    {
+      returnedById,
+      physicalStateReturned,
+      returnFunctioning,
+      returnDamageState,
+      returnDescription,
+    },
     { tx } = {}
   ) {
     return (tx || prisma).requestItemUnit.update({
