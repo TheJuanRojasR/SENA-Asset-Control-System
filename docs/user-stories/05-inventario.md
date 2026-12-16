@@ -8,7 +8,7 @@ Este módulo resuelve el **inventario físico**: la **unidad** identificada por 
 
 Lo escribe el **administrador** (`RN-CTX-05`): el alta de una unidad, el ensamblaje, el estado físico, la ubicación, la baja y el envío a mantenimiento son acciones administrativas. El instructor solicita, recoge y devuelve, y figura como tenedor de lo que se consulta.
 
-Si el módulo falla, un consumible vale siempre cero, no se sabe dónde quedó un equipo que salió hace un mes, una unidad averiada desaparece del inventario, se presta una unidad en trámite de baja o el conjunto que se entrega está incompleto. Estado hoy: **67 de 67 criterios ejecutados y en `OK`** en la rama `devJoseph-inventario`, con test `AC-INV-*` en `server/tests/integration/inventory.test.js`. No quedan criterios sin ejecutar.
+Si el módulo falla, un consumible vale siempre cero, no se sabe dónde quedó un equipo que salió hace un mes, una unidad averiada desaparece del inventario, se presta una unidad en trámite de baja o el conjunto que se entrega está incompleto. Estado hoy: **12 historias y 67 criterios especificados y sin ejecutar**; ningún criterio es `OK` ni `GAP`, porque todavía no hay test que los corra.
 
 > **Frontera con los epics 03, 04, 06, 07, 08 y 12.** El **ciclo de la solicitud** —su creación, la aprobación, la verificación al empacar y la entrega— es el epic 06. La **disponibilidad por rango de fechas** es el epic 08. Los **préstamos y las devoluciones** —quién tiene cada unidad, la condición de retorno y la pérdida de una unidad prestada— son el epic 07. El **catálogo de ambientes** es el epic 03. El **alta del elemento**, su composición y su categoría son los epics 04 y 10. El **panel del administrador** es el epic 12. Este epic es dueño de **las unidades físicas y su estado**: ningún criterio de esas historias se repite acá.
 
@@ -1338,77 +1338,77 @@ Sin decisión todavía: los motivos de baja y su vocabulario, la reposición de 
 
 ## Trazabilidad y estado
 
-Un criterio se marca `OK` o `GAP` **solo** cuando su test corre, nunca por lectura del código. Este epic se ejecutó completo: los **67** criterios tienen test y están en `OK`. Se migraron los seis estados físicos (`RN-INV-30`), la tenencia por unidad (`RN-INV-20`) y el ciclo de baja completo; se aplicó `RN-INV-31` a la disponibilidad (unidad solo OPERATIVA; piezas sueltas si el padre está OPERATIVO/CON_FALLA/AVERIADO; perdida = excepción); la ubicación por defecto es el Ambiente 104 y se actualiza al trasladar o prestar; y el mantenimiento solo recibe equipos `CON_FALLA`, con estado decidido por el administrador al volver.
+Un criterio se marca `OK` o `GAP` **solo** cuando su test corre, nunca por lectura del código. Este epic está **especificado y no ejecutado**: los **67** criterios están sin estado y ninguno es `OK`, `GAP` ni `FALTA` hoy.
 
 | Criterio | Regla | Estado hoy |
 |----------|-------|------------|
-| `AC-INV-01-1` | `Estándar` | `OK` |
-| `AC-INV-01-2` | `Estándar` | `OK` |
-| `AC-INV-01-3` | `Estándar` | `OK` |
-| `AC-INV-01-4` | `Estándar` | `OK` |
-| `AC-INV-01-5` | `RN-CTX-05` | `OK` |
-| `AC-INV-02-1` | `RN-INV-03` | `OK` |
-| `AC-INV-02-2` | `RN-INV-09` | `OK` |
-| `AC-INV-02-3` | `Estándar` | `OK` |
-| `AC-INV-02-4` | `Estándar` | `OK` |
-| `AC-INV-02-5` | `Estándar` | `OK` |
-| `AC-INV-02-6` | `RN-INV-08` | `OK` |
-| `AC-INV-02-7` | `RN-INV-01` | `OK` |
-| `AC-INV-02-8` | `RN-INV-26` | `OK` |
-| `AC-INV-03-1` | `Estándar` | `OK` |
-| `AC-INV-03-2` | `RN-INV-38` | `OK` |
-| `AC-INV-03-3` | `RN-INV-03` | `OK` |
-| `AC-INV-04-1` | `RN-INV-06` | `OK` |
-| `AC-INV-04-2` | `RN-INV-06` | `OK` |
-| `AC-INV-04-3` | `RN-INV-06` | `OK` |
-| `AC-INV-04-4` | `RN-INV-11` | `OK` |
-| `AC-INV-04-5` | `Estándar` | `OK` |
-| `AC-INV-04-6` | `RN-INV-12` | `OK` |
-| `AC-INV-04-7` | `RN-INV-18` | `OK` |
-| `AC-INV-04-8` | `RN-INV-11` | `OK` |
-| `AC-INV-05-1` | `RN-INV-10`, `RN-INV-24` | `OK` |
-| `AC-INV-05-2` | `RN-INV-10` | `OK` |
-| `AC-INV-05-3` | `RN-INV-10` | `OK` |
-| `AC-INV-05-4` | `RN-INV-27` | `OK` |
-| `AC-INV-07-1` | `RN-INV-16` | `OK` |
-| `AC-INV-07-2` | `RN-INV-16` | `OK` |
-| `AC-INV-07-3` | `RN-INV-16` | `OK` |
-| `AC-INV-07-4` | `RN-INV-34` | `OK` |
-| `AC-INV-07-5` | `RN-CTX-02` | `OK` |
-| `AC-INV-08-1` | `RN-INV-14` | `OK` |
-| `AC-INV-08-2` | `RN-INV-39` | `OK` |
-| `AC-INV-08-3` | `RN-INV-17` | `OK` |
-| `AC-INV-08-4` | `RN-INV-17` | `OK` |
-| `AC-INV-08-5` | `RN-INV-13`, `RN-PRE-15` | `OK` |
-| `AC-INV-08-6` | `RN-INV-14` | `OK` |
-| `AC-INV-08-7` | `RN-INV-20` | `OK` |
-| `AC-INV-08-8` | `RN-INV-07` | `OK` |
-| `AC-INV-08-9` | `RN-INV-46` | `OK` |
-| `AC-INV-09-1` | `RN-INV-19` | `OK` |
-| `AC-INV-09-2` | `RN-INV-19` | `OK` |
-| `AC-INV-09-3` | `RN-INV-19` | `OK` |
-| `AC-INV-09-4` | `RN-INV-17` | `OK` |
-| `AC-INV-09-5` | `RN-INV-32` | `OK` |
-| `AC-INV-09-6` | `RN-INV-33` | `OK` |
-| `AC-INV-09-7` | `RN-PRE-15` | `OK` |
-| `AC-INV-10-1` | `RN-INV-31` | `OK` |
-| `AC-INV-10-2` | `RN-INV-31` | `OK` |
-| `AC-INV-10-3` | `RN-INV-31` | `OK` |
-| `AC-INV-10-4` | `RN-INV-31` | `OK` |
-| `AC-INV-10-5` | `RN-INV-31` | `OK` |
-| `AC-INV-10-6` | `RN-INV-30` | `OK` |
-| `AC-INV-10-7` | `RN-INV-43` | `OK` |
-| `AC-INV-11-1` | `RN-CTX-08` | `OK` |
-| `AC-INV-11-2` | `RN-CTX-07` | `OK` |
-| `AC-INV-11-3` | `RN-CTX-07` | `OK` |
-| `AC-INV-11-4` | `RN-CTX-10` | `OK` |
-| `AC-INV-11-5` | `RN-CTX-08` | `OK` |
-| `AC-INV-12-1` | `RN-INV-42` | `OK` |
-| `AC-INV-12-2` | `RN-INV-42` | `OK` |
-| `AC-INV-12-3` | `RN-INV-42` | `OK` |
-| `AC-INV-12-4` | `RN-INV-43` | `OK` |
-| `AC-INV-13-1` | `RN-INV-44` | `OK` |
-| `AC-INV-13-2` | `RN-INV-44` | `OK` |
+| `AC-INV-01-1` | `Estándar` | Sin ejecutar |
+| `AC-INV-01-2` | `Estándar` | Sin ejecutar |
+| `AC-INV-01-3` | `Estándar` | Sin ejecutar |
+| `AC-INV-01-4` | `Estándar` | Sin ejecutar |
+| `AC-INV-01-5` | `RN-CTX-05` | Sin ejecutar |
+| `AC-INV-02-1` | `RN-INV-03` | Sin ejecutar |
+| `AC-INV-02-2` | `RN-INV-09` | Sin ejecutar |
+| `AC-INV-02-3` | `Estándar` | Sin ejecutar |
+| `AC-INV-02-4` | `Estándar` | Sin ejecutar |
+| `AC-INV-02-5` | `Estándar` | Sin ejecutar |
+| `AC-INV-02-6` | `RN-INV-08` | Sin ejecutar |
+| `AC-INV-02-7` | `RN-INV-01` | Sin ejecutar |
+| `AC-INV-02-8` | `RN-INV-26` | Sin ejecutar |
+| `AC-INV-03-1` | `Estándar` | Sin ejecutar |
+| `AC-INV-03-2` | `RN-INV-38` | Sin ejecutar |
+| `AC-INV-03-3` | `RN-INV-03` | Sin ejecutar |
+| `AC-INV-04-1` | `RN-INV-06` | Sin ejecutar |
+| `AC-INV-04-2` | `RN-INV-06` | Sin ejecutar |
+| `AC-INV-04-3` | `RN-INV-06` | Sin ejecutar |
+| `AC-INV-04-4` | `RN-INV-11` | Sin ejecutar |
+| `AC-INV-04-5` | `Estándar` | Sin ejecutar |
+| `AC-INV-04-6` | `RN-INV-12` | Sin ejecutar |
+| `AC-INV-04-7` | `RN-INV-18` | Sin ejecutar |
+| `AC-INV-04-8` | `RN-INV-11` | Sin ejecutar |
+| `AC-INV-05-1` | `RN-INV-10`, `RN-INV-24` | Sin ejecutar |
+| `AC-INV-05-2` | `RN-INV-10` | Sin ejecutar |
+| `AC-INV-05-3` | `RN-INV-10` | Sin ejecutar |
+| `AC-INV-05-4` | `RN-INV-27` | Sin ejecutar |
+| `AC-INV-07-1` | `RN-INV-16` | Sin ejecutar |
+| `AC-INV-07-2` | `RN-INV-16` | Sin ejecutar |
+| `AC-INV-07-3` | `RN-INV-16` | Sin ejecutar |
+| `AC-INV-07-4` | `RN-INV-34` | Sin ejecutar |
+| `AC-INV-07-5` | `RN-CTX-02` | Sin ejecutar |
+| `AC-INV-08-1` | `RN-INV-14` | Sin ejecutar |
+| `AC-INV-08-2` | `RN-INV-39` | Sin ejecutar |
+| `AC-INV-08-3` | `RN-INV-17` | Sin ejecutar |
+| `AC-INV-08-4` | `RN-INV-17` | Sin ejecutar |
+| `AC-INV-08-5` | `RN-INV-13`, `RN-PRE-15` | Sin ejecutar |
+| `AC-INV-08-6` | `RN-INV-14` | Sin ejecutar |
+| `AC-INV-08-7` | `RN-INV-20` | Sin ejecutar |
+| `AC-INV-08-8` | `RN-INV-07` | Sin ejecutar |
+| `AC-INV-08-9` | `RN-INV-46` | Sin ejecutar |
+| `AC-INV-09-1` | `RN-INV-19` | Sin ejecutar |
+| `AC-INV-09-2` | `RN-INV-19` | Sin ejecutar |
+| `AC-INV-09-3` | `RN-INV-19` | Sin ejecutar |
+| `AC-INV-09-4` | `RN-INV-17` | Sin ejecutar |
+| `AC-INV-09-5` | `RN-INV-32` | Sin ejecutar |
+| `AC-INV-09-6` | `RN-INV-33` | Sin ejecutar |
+| `AC-INV-09-7` | `RN-PRE-15` | Sin ejecutar |
+| `AC-INV-10-1` | `RN-INV-31` | Sin ejecutar |
+| `AC-INV-10-2` | `RN-INV-31` | Sin ejecutar |
+| `AC-INV-10-3` | `RN-INV-31` | Sin ejecutar |
+| `AC-INV-10-4` | `RN-INV-31` | Sin ejecutar |
+| `AC-INV-10-5` | `RN-INV-31` | Sin ejecutar |
+| `AC-INV-10-6` | `RN-INV-30` | Sin ejecutar |
+| `AC-INV-10-7` | `RN-INV-43` | Sin ejecutar |
+| `AC-INV-11-1` | `RN-CTX-08` | Sin ejecutar |
+| `AC-INV-11-2` | `RN-CTX-07` | Sin ejecutar |
+| `AC-INV-11-3` | `RN-CTX-07` | Sin ejecutar |
+| `AC-INV-11-4` | `RN-CTX-10` | Sin ejecutar |
+| `AC-INV-11-5` | `RN-CTX-08` | Sin ejecutar |
+| `AC-INV-12-1` | `RN-INV-42` | Sin ejecutar |
+| `AC-INV-12-2` | `RN-INV-42` | Sin ejecutar |
+| `AC-INV-12-3` | `RN-INV-42` | Sin ejecutar |
+| `AC-INV-12-4` | `RN-INV-43` | Sin ejecutar |
+| `AC-INV-13-1` | `RN-INV-44` | Sin ejecutar |
+| `AC-INV-13-2` | `RN-INV-44` | Sin ejecutar |
 
 | US | ACs | Regla de negocio | `Estándar` | `Derivada` | `OPEN` |
 |----|-----|------------------|------------|------------|--------|
@@ -1426,7 +1426,7 @@ Un criterio se marca `OK` o `GAP` **solo** cuando su test corre, nunca por lectu
 | `US-INV-13` | 2 | 2 | 0 | 0 | 0 |
 | **Total** | **67** | **58** | **9** | **0** | **0** |
 
-Totales: **12 historias y 67 criterios**, **67 `OK`**; no quedan criterios sin ejecutar. **58** se apoyan en una regla de negocio confirmada y **9** en un invariante técnico (`Estándar`: `AC-INV-01-1` a `AC-INV-01-4`, `AC-INV-02-3` a `AC-INV-02-5`, `AC-INV-03-1` y `AC-INV-04-5`). Ninguno está en `OPEN` ni es `Derivada`. Las citas de regla suman **60** sobre los **58** criterios que se apoyan en al menos una: `AC-INV-05-1` y `AC-INV-08-5` citan dos. `RN-INV-04` y `RN-INV-15` están `REFUTADAS`, no se implementan y no son origen de ningún criterio.
+Totales: **12 historias y 67 criterios**, todos sin ejecutar. **58** se apoyan en una regla de negocio confirmada y **9** en un invariante técnico (`Estándar`: `AC-INV-01-1` a `AC-INV-01-4`, `AC-INV-02-3` a `AC-INV-02-5`, `AC-INV-03-1` y `AC-INV-04-5`). Ninguno está en `OPEN` ni es `Derivada`. Las citas de regla suman **60** sobre los **58** criterios que se apoyan en al menos una: `AC-INV-05-1` y `AC-INV-08-5` citan dos. `RN-INV-04` y `RN-INV-15` están `REFUTADAS`, no se implementan y no son origen de ningún criterio.
 
 ## Anexo — Datos de prueba
 
