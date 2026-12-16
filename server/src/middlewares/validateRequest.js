@@ -21,7 +21,7 @@ export const validateRequest = (schema) => (req, res, next) => {
 
 export const validateBody = (schema) => (req, res, next) => {
   try {
-    schema.parse(req.body);
+    req.body = schema.parse(req.body);
     next();
   } catch (error) {
     if (error instanceof ZodError) {
