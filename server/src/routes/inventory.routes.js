@@ -10,6 +10,7 @@ import {
   listInventoryQuerySchema,
   assemblySchema,
   incompleteAssembliesQuerySchema,
+  disposeInventorySchema,
 } from '../validations/inventory.validation.js';
 
 const router = Router();
@@ -56,6 +57,7 @@ router.delete(
   '/:id',
   ...writeAccess,
   validateRequest(inventoryIdParamSchema),
+  validateBody(disposeInventorySchema),
   inventoryController.remove
 );
 router.get(
