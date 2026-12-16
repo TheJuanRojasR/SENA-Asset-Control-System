@@ -65,7 +65,6 @@ enum MovementType {
   RETURN
   DISPOSAL
   ADJUSTMENT
-  RESTOCK
 }
 
 // RN-PRE-08 / RN-PRE-10: la condición de retorno tiene dos ejes independientes y cerrados.
