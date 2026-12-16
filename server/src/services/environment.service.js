@@ -22,7 +22,11 @@ export const environmentService = {
   async createEnvironment(data) {
     const exists = await environmentRepository.existsActiveCode(data.code);
     if (exists) {
-      throw new AppError('Ya existe un ambiente con ese código', HTTP_STATUS.CONFLICT, 'CODE_EXISTS');
+      throw new AppError(
+        'Ya existe un ambiente con ese código',
+        HTTP_STATUS.CONFLICT,
+        'CODE_EXISTS'
+      );
     }
 
     const name = data.name.trim();
@@ -70,10 +74,26 @@ export const environmentService = {
       throw new AppError('Ambiente no encontrado', HTTP_STATUS.NOT_FOUND, 'ENVIRONMENT_NOT_FOUND');
     }
 
+    if (
+      environment.code === BASE_ENVIRONMENT_CODE &&
+      data.code !== undefined &&
+      data.code !== BASE_ENVIRONMENT_CODE
+    ) {
+      throw new AppError(
+        'No se puede modificar el código del ambiente base del inventario',
+        HTTP_STATUS.CONFLICT,
+        'BASE_ENVIRONMENT_CODE_IMMUTABLE'
+      );
+    }
+
     if (data.code) {
       const exists = await environmentRepository.existsActiveCode(data.code, id);
       if (exists) {
-        throw new AppError('Ya existe un ambiente con ese código', HTTP_STATUS.CONFLICT, 'CODE_EXISTS');
+        throw new AppError(
+          'Ya existe un ambiente con ese código',
+          HTTP_STATUS.CONFLICT,
+          'CODE_EXISTS'
+        );
       }
     }
 

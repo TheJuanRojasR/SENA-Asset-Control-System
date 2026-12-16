@@ -41,7 +41,10 @@ export const environmentRepository = {
     return prisma.environment.update({
       where: { id },
       data,
-      select: defaultSelect,
+      select: {
+        ...defaultSelect,
+        _count: { select: { inventoryUnits: true } },
+      },
     });
   },
 
