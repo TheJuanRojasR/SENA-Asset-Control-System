@@ -76,18 +76,13 @@ const getRequestMovements = (requestId, type) =>
   prismaTest.movement.findMany({ where: { requestId, ...(type ? { type } : {}) } });
 
 async function createRequestViaApi(instructorToken, items) {
-  return request(app)
-    .post('/api/requests')
-    .set('Authorization', instructorToken)
-    .send({ items });
+  return request(app).post('/api/requests').set('Authorization', instructorToken).send({ items });
 }
 
 async function takeThroughDelivery(adminToken, requestId) {
   await request(app).put(`/api/requests/${requestId}/approve`).set('Authorization', adminToken);
   await request(app).put(`/api/requests/${requestId}/pack`).set('Authorization', adminToken);
-  return request(app)
-    .put(`/api/requests/${requestId}/deliver`)
-    .set('Authorization', adminToken);
+  return request(app).put(`/api/requests/${requestId}/deliver`).set('Authorization', adminToken);
 }
 
 describe('Módulo 11 — Movimientos del inventario', () => {
@@ -154,6 +149,7 @@ describe('Módulo 11 — Movimientos del inventario', () => {
       expect(assemblyMovement.inventoryUnitId).toBe(parentUnit.id);
       expect(assemblyMovement.itemId).toBe(compound.id);
       expect(assemblyMovement.responsibleId).toBe(admin.user.id);
+      expect(assemblyMovement.createdAt).toBeTruthy();
 
       const disassembled = await request(app)
         .post(`/api/inventory/${parentUnit.id}/disassemble`)
@@ -166,7 +162,10 @@ describe('Módulo 11 — Movimientos del inventario', () => {
         where: { type: 'DISASSEMBLY' },
       });
       expect(disassemblyMovement.inventoryUnitId).toBe(parentUnit.id);
+      expect(disassemblyMovement.itemId).toBe(compound.id);
       expect(disassemblyMovement.responsibleId).toBe(admin.user.id);
+      expect(disassemblyMovement.notes).toContain(childUnit.serialNumber);
+      expect(disassemblyMovement.createdAt).toBeTruthy();
     });
 
     it('AC-MOV-01-3 — La entrega y la devolución dejan un movimiento cada uno con la solicitud', async () => {
@@ -195,7 +194,11 @@ describe('Módulo 11 — Movimientos del inventario', () => {
         .set('Authorization', admin.token)
         .send({
           returns: [
-            { serialNumber: units[0].serialNumber, functioning: 'FUNCIONA', damageState: 'SIN_DANO' },
+            {
+              serialNumber: units[0].serialNumber,
+              functioning: 'FUNCIONA',
+              damageState: 'SIN_DANO',
+            },
           ],
         });
       expect(returned.status).toBe(200);
@@ -204,12 +207,41 @@ describe('Módulo 11 — Movimientos del inventario', () => {
       expect(returnMovements).toHaveLength(1);
       expect(returnMovements[0].inventoryUnitId).toBe(units[0].id);
       expect(returnMovements[0].requestId).toBe(requestId);
+      expect(returnMovements[0].responsibleId).toBe(admin.user.id);
+      expect(returnMovements[0].createdAt).toBeTruthy();
+
+      // Tercer escenario: de 3 unidades existentes solo salen entregadas 2 → exactamente 2
+      // movimientos LOAN para las entregadas y 0 para la que no salió.
+      // (La entrega parcial con PARTIALLY_DELIVERED sobre 3 reservadas se integra en #136/#137).
+      const partialItem = await createItem(category.id, { name: 'Parcial movimientos' });
+      const threeUnits = [
+        await createUnit(partialItem.id),
+        await createUnit(partialItem.id),
+        await createUnit(partialItem.id),
+      ];
+      const partialReq = await createRequestViaApi(instructor.token, [
+        { itemId: partialItem.id, requestedQty: 2 },
+      ]);
+      expect(partialReq.status).toBe(201);
+      const partialReqId = partialReq.body.data.request.id;
+      const partialDeliver = await takeThroughDelivery(admin.token, partialReqId);
+      expect(partialDeliver.status).toBe(200);
+
+      const partialLoans = await getRequestMovements(partialReqId, 'LOAN');
+      expect(partialLoans).toHaveLength(2);
+      const deliveredUnitIds = partialLoans.map((m) => m.inventoryUnitId);
+      const notDeliveredUnit = threeUnits.find((u) => !deliveredUnitIds.includes(u.id));
+      expect(notDeliveredUnit).toBeDefined();
+      const extraLoan = await prismaTest.movement.findMany({
+        where: { requestId: partialReqId, type: 'LOAN', inventoryUnitId: notDeliveredUnit.id },
+      });
+      expect(extraLoan).toHaveLength(0);
     });
 
     it('AC-MOV-01-4 — La baja y la pérdida dejan un movimiento de baja con su motivo', async () => {
       // Baja directa de una unidad.
       const item = await createItem(category.id);
-      const unit = await createUnit(item.id);
+      const unit = await createUnit(item.id, { ownership: 'DONATED' });
       const before = await countMovements();
       const disposal = await request(app)
         .delete(`/api/inventory/${unit.id}`)
@@ -224,6 +256,7 @@ describe('Módulo 11 — Movimientos del inventario', () => {
       expect(disposalMovement).toBeDefined();
       expect(disposalMovement.notes).toBe('Daño irreparable');
       expect(disposalMovement.responsibleId).toBe(admin.user.id);
+      expect(disposalMovement.createdAt).toBeTruthy();
 
       // Pérdida de una unidad entregada.
       const loanItem = await createItem(category.id, { name: 'Prestable' });
@@ -248,9 +281,36 @@ describe('Módulo 11 — Movimientos del inventario', () => {
       expect(lossMovement.notes).toBe('Pérdida');
       expect(lossMovement.requestId).toBe(requestId);
       expect(lossMovement.responsibleId).toBe(admin.user.id);
+      expect(lossMovement.createdAt).toBeTruthy();
+
+      const lostUnitAfter = await prismaTest.inventoryUnit.findUnique({
+        where: { id: loanUnit.id },
+      });
+      expect(lostUnitAfter.declaredLost).toBe(true);
+      const catalogAfterLoss = await request(app)
+        .get('/api/catalog')
+        .set('Authorization', admin.token);
+      expect(catalogAfterLoss.status).toBe(200);
+      const lostCatalogRow = catalogAfterLoss.body.data.data.find((r) => r.id === loanItem.id);
+      expect(lostCatalogRow.availableQty).toBe(0);
     });
 
     it('AC-MOV-01-5 — Crear una solicitud deja un movimiento de reserva por unidad reservada', async () => {
+      // Escenario 1: solicitud de una sola unidad → exactamente un movimiento RESERVATION.
+      const singleItem = await createItem(category.id, { name: 'Reserva simple' });
+      const singleUnit = await createUnit(singleItem.id);
+      const singleCreated = await createRequestViaApi(instructor.token, [
+        { itemId: singleItem.id, requestedQty: 1 },
+      ]);
+      expect(singleCreated.status).toBe(201);
+      const singleReqId = singleCreated.body.data.request.id;
+      const singleReservations = await getRequestMovements(singleReqId, 'RESERVATION');
+      expect(singleReservations).toHaveLength(1);
+      expect(singleReservations[0].inventoryUnitId).toBe(singleUnit.id);
+      expect(singleReservations[0].responsibleId).toBe(instructor.user.id);
+      expect(singleReservations[0].itemId).toBe(singleItem.id);
+
+      // Escenario 2: solicitud de dos unidades → dos movimientos RESERVATION.
       const item = await createItem(category.id);
       const units = [await createUnit(item.id), await createUnit(item.id)];
 
@@ -323,7 +383,9 @@ describe('Módulo 11 — Movimientos del inventario', () => {
 
       // Ni reserva ni cambio de stock al crear/empacar.
       expect((await getRequestMovements(requestId, 'RESERVATION')).length).toBe(0);
-      await request(app).put(`/api/requests/${requestId}/approve`).set('Authorization', admin.token);
+      await request(app)
+        .put(`/api/requests/${requestId}/approve`)
+        .set('Authorization', admin.token);
       await request(app).put(`/api/requests/${requestId}/pack`).set('Authorization', admin.token);
       const afterPacked = await prismaTest.item.findUnique({ where: { id: consumable.id } });
       expect(afterPacked.stock).toBe(10);
@@ -358,21 +420,35 @@ describe('Módulo 11 — Movimientos del inventario', () => {
       const unitId = unitResponse.body.data.unit.id;
       const unitSerial = unitResponse.body.data.unit.serialNumber;
 
-      const created = await createRequestViaApi(instructor.token, [
-        { itemId: item.id, requestedQty: 1 },
-      ]);
-      const requestId = created.body.data.request.id;
-      await takeThroughDelivery(admin.token, requestId);
+      // Modelar exactamente los dos movimientos del criterio (alta ENTRY + entrega LOAN).
+      const reqRow = await prismaTest.request.create({
+        data: {
+          code: 'SOL-MOV-02-1',
+          requesterId: instructor.user.id,
+          status: 'DELIVERED',
+          requestItems: {
+            create: { itemId: item.id, requestedQty: 1, approvedQty: 1, deliveredQty: 1 },
+          },
+        },
+      });
+      await prismaTest.movement.create({
+        data: {
+          type: 'LOAN',
+          itemId: item.id,
+          inventoryUnitId: unitId,
+          quantity: 1,
+          responsibleId: admin.user.id,
+          requestId: reqRow.id,
+        },
+      });
 
-      const response = await getMovements(admin.token, { limit: 100 });
+      const response = await getMovements(admin.token, { inventoryUnitId: unitId, limit: 100 });
       expect(response.status).toBe(200);
       const rows = response.body.data.data;
+      expect(rows).toHaveLength(2);
+      expect(rows.map((row) => row.type).sort()).toEqual(['ENTRY', 'LOAN']);
 
-      const entry = rows.find((row) => row.type === 'ENTRY' && row.unit?.id === unitId);
-      const delivery = rows.find((row) => row.type === 'LOAN' && row.unit?.id === unitId);
-      expect(entry).toBeDefined();
-      expect(delivery).toBeDefined();
-      [entry, delivery].forEach((row) => {
+      rows.forEach((row) => {
         expect(row.type).toBeTruthy();
         expect(row.unit.serialNumber).toBe(unitSerial);
         expect(row.actor.id).toBe(admin.user.id);
