@@ -16,14 +16,22 @@ export const requestService = {
     if (environmentId) {
       const environment = await environmentRepository.findById(environmentId);
       if (!environment) {
-        throw new AppError('Ambiente no encontrado', HTTP_STATUS.NOT_FOUND, 'ENVIRONMENT_NOT_FOUND');
+        throw new AppError(
+          'Ambiente no encontrado',
+          HTTP_STATUS.NOT_FOUND,
+          'ENVIRONMENT_NOT_FOUND'
+        );
       }
     }
 
     const itemIds = items.map((i) => i.itemId);
     const uniqueItemIds = new Set(itemIds);
     if (uniqueItemIds.size !== itemIds.length) {
-      throw new AppError('No puede repetir ítems en la solicitud', HTTP_STATUS.BAD_REQUEST, 'DUPLICATED_ITEMS');
+      throw new AppError(
+        'No puede repetir ítems en la solicitud',
+        HTTP_STATUS.BAD_REQUEST,
+        'DUPLICATED_ITEMS'
+      );
     }
 
     const range = buildReservationRange({ pickupDate, estimatedDate });
@@ -35,7 +43,11 @@ export const requestService = {
         const item = await itemRepository.findById(itemId);
         itemById.set(itemId, item);
         if (!item) {
-          throw new AppError(`Ítem no encontrado: ${itemId}`, HTTP_STATUS.NOT_FOUND, 'ITEM_NOT_FOUND');
+          throw new AppError(
+            `Ítem no encontrado: ${itemId}`,
+            HTTP_STATUS.NOT_FOUND,
+            'ITEM_NOT_FOUND'
+          );
         }
 
         // AC-ITE-06-1 / RN-INV-45: un elemento dado de baja deja de ofrecerse para
@@ -50,7 +62,7 @@ export const requestService = {
 
         // RN-INV-11: el consumible se controla por cantidad, no por unidades físicas.
         const available = item.isConsumable
-          ? item.stock ?? 0
+          ? (item.stock ?? 0)
           : await countAvailableUnitsForRange(itemId, range, tx);
         if (available < requestedQty) {
           throw new AppError(
@@ -128,7 +140,11 @@ export const requestService = {
     }
 
     if (user.role !== 'ADMIN' && request.requesterId !== user.userId) {
-      throw new AppError('No tiene permisos para ver esta solicitud', HTTP_STATUS.FORBIDDEN, 'FORBIDDEN');
+      throw new AppError(
+        'No tiene permisos para ver esta solicitud',
+        HTTP_STATUS.FORBIDDEN,
+        'FORBIDDEN'
+      );
     }
 
     return { request };
@@ -250,7 +266,11 @@ export const requestService = {
       }
 
       if (request.status !== 'PENDING') {
-        throw new AppError('Solo se pueden rechazar solicitudes pendientes', HTTP_STATUS.CONFLICT, 'INVALID_STATUS');
+        throw new AppError(
+          'Solo se pueden rechazar solicitudes pendientes',
+          HTTP_STATUS.CONFLICT,
+          'INVALID_STATUS'
+        );
       }
 
       // Liberar las unidades reservadas al crear la solicitud.
@@ -279,7 +299,11 @@ export const requestService = {
       }
 
       if (request.status !== 'APPROVED') {
-        throw new AppError('Solo se pueden empacar solicitudes aprobadas', HTTP_STATUS.CONFLICT, 'INVALID_STATUS');
+        throw new AppError(
+          'Solo se pueden empacar solicitudes aprobadas',
+          HTTP_STATUS.CONFLICT,
+          'INVALID_STATUS'
+        );
       }
 
       const requestItems = await requestRepository.findRequestItemsByRequestId(id, { tx });
@@ -338,7 +362,11 @@ export const requestService = {
       }
 
       if (request.status !== 'PACKED') {
-        throw new AppError('Solo se pueden entregar solicitudes empacadas', HTTP_STATUS.CONFLICT, 'INVALID_STATUS');
+        throw new AppError(
+          'Solo se pueden entregar solicitudes empacadas',
+          HTTP_STATUS.CONFLICT,
+          'INVALID_STATUS'
+        );
       }
 
       const requestItems = await requestRepository.findRequestItemsByRequestId(id, { tx });
@@ -510,7 +538,11 @@ export const requestService = {
       }
 
       if (user.role !== 'ADMIN' && request.requesterId !== userId) {
-        throw new AppError('No tiene permisos para cancelar esta solicitud', HTTP_STATUS.FORBIDDEN, 'FORBIDDEN');
+        throw new AppError(
+          'No tiene permisos para cancelar esta solicitud',
+          HTTP_STATUS.FORBIDDEN,
+          'FORBIDDEN'
+        );
       }
 
       if (!['PENDING', 'APPROVED', 'PACKED'].includes(request.status)) {
@@ -580,15 +612,13 @@ async function assignUnitsToRequestItem(
       });
 
       for (const child of parentUnit.childUnits || []) {
-        await requestRepository.updateInventoryUnit(child.id, { status: 'RESERVED' }, { tx });
-        await requestRepository.createRequestItemUnit(
-          { requestItemId, inventoryUnitId: child.id },
-          { tx }
-        );
-        await createReservationMovement(
-          { itemId, unit: child, actorId, requestId },
-          tx
-        );
+        if (!unitIsFreeForRange({ ...child, parentUnit }, range)) continue;
+        await reserveUnit(child, requestItemId, {
+          tx,
+          actorId,
+          requestId,
+          itemId: child.itemId,
+        });
       }
     }
 
@@ -692,7 +722,12 @@ async function createReservationMovement({ itemId, unit, actorId, requestId }, t
   );
 }
 
-const ACTIVE_RESERVATION_STATUSES = new Set(['PENDING', 'APPROVED', 'PACKED']);
+const ACTIVE_RESERVATION_STATUSES = new Set([
+  'PENDING',
+  'APPROVED',
+  'PACKED',
+  'PARTIALLY_DELIVERED',
+]);
 
 const toUtcDay = (value) => {
   const date = new Date(value);
