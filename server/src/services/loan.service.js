@@ -104,7 +104,7 @@ async function recalculateRequestStatus(requestId, { tx } = {}) {
 }
 
 export const loanService = {
-  async listLoans(user, filters = {}, pagination = {}) {
+  async listLoans(user, pagination = {}) {
     const requesterId = user.role === 'ADMIN' ? undefined : user.userId;
     const result = await loanRepository.findActive({ requesterId }, pagination);
     return {
@@ -119,7 +119,11 @@ export const loanService = {
    */
   async returnUnits(adminId, { requestId, returns }) {
     if (!Array.isArray(returns) || returns.length === 0) {
-      throw new AppError('Debe indicar al menos una unidad', HTTP_STATUS.BAD_REQUEST, 'EMPTY_UNITS');
+      throw new AppError(
+        'Debe indicar al menos una unidad',
+        HTTP_STATUS.BAD_REQUEST,
+        'EMPTY_UNITS'
+      );
     }
 
     const serials = returns.map((entry) => entry.serialNumber);
@@ -134,17 +138,25 @@ export const loanService = {
     return prisma.$transaction(async (tx) => {
       const assignments = await loanRepository.findBySerials(serials, { tx });
 
-      if (assignments.length !== serials.length) {
+      // Una unidad con historial previo devuelve más de una fila RequestItemUnit;
+      // se prioriza la asignación activa (!returnedAt && !lostAt) sobre las históricas.
+      const bySerial = new Map();
+      for (const assignment of assignments) {
+        const serial = assignment.inventoryUnit.serialNumber;
+        const current = bySerial.get(serial);
+        const isActive = !assignment.returnedAt && !assignment.lostAt;
+        if (!current || (isActive && (current.returnedAt || current.lostAt))) {
+          bySerial.set(serial, assignment);
+        }
+      }
+
+      if (serials.some((serial) => !bySerial.has(serial))) {
         throw new AppError(
           'Una o más unidades no existen',
           HTTP_STATUS.NOT_FOUND,
           'UNITS_NOT_FOUND'
         );
       }
-
-      const bySerial = new Map(
-        assignments.map((assignment) => [assignment.inventoryUnit.serialNumber, assignment])
-      );
 
       for (const entry of returns) {
         const assignment = bySerial.get(entry.serialNumber);
@@ -236,7 +248,9 @@ export const loanService = {
       }
 
       for (const requestItemId of affectedRequestItemIds) {
-        const returnedCount = await loanRepository.countReturnedByRequestItem(requestItemId, { tx });
+        const returnedCount = await loanRepository.countReturnedByRequestItem(requestItemId, {
+          tx,
+        });
         await loanRepository.updateRequestItemReturnedQty(requestItemId, returnedCount, { tx });
       }
 
