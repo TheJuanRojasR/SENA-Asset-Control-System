@@ -12,7 +12,7 @@ Lo usan **ambos actores**, con papeles distintos: el instructor crea, modifica y
 
 Este módulo es dueño de **la reserva y de cada transición de la solicitud**. Las **devoluciones** y la **condición de retorno** son del epic 07; el **cálculo de la disponibilidad** que el instructor consulta es del epic 08; las **unidades y sus estados físicos** son del epic 05; el **alta del elemento** y la marca obligatorio/opcional de sus componentes son del epic 04.
 
-Estado: **49 de 49 criterios ejecutados y en `OK`** en la rama `devJoseph-solicitudes`, con test `AC-SOL-*` en `server/tests/integration/request.test.js`. No quedan criterios sin ejecutar.
+Estado: **especificado y no ejecutado**. Nueve historias, 49 criterios, ninguno `OK` ni `GAP` hoy.
 
 ## Índice de historias
 
@@ -929,59 +929,59 @@ Sin decisión todavía: la reserva excedente cuando se aprueba menos de lo solic
 
 ## Trazabilidad y estado
 
-Un criterio se marca `OK` o `GAP` **solo** cuando su test corre, nunca por lectura del código. Este epic se ejecutó completo: los **49** criterios tienen test y están en `OK`. Se añadió la reserva por rango, la aprobación con cantidades/nota, la modificación atómica, el empaque con verificación física, la entrega total/parcial, la cancelación con traza y el vencimiento a 2 días/23:59 en `America/Bogota`, además de los avisos internos y los canales externos opcionales.
+Un criterio se marca `OK` o `GAP` **solo** cuando su test corre, nunca por lectura del código. Este epic está **especificado y no ejecutado**: los **49** criterios están sin estado.
 
 | Criterio | Regla | Estado hoy |
 |----------|-------|------------|
-| `AC-SOL-01-1` | `RN-NEG-03`, `RN-NEG-04` | `OK` |
-| `AC-SOL-01-2` | `Estándar` | `OK` |
-| `AC-SOL-01-3` | `RN-NEG-01` | `OK` |
-| `AC-SOL-01-4` | `RN-NEG-02` | `OK` |
-| `AC-SOL-01-5` | `RN-CTX-06` | `OK` |
-| `AC-SOL-01-6` | `Estándar` | `OK` |
-| `AC-SOL-01-7` | `RN-NEG-05` | `OK` |
-| `AC-SOL-01-8` | `RN-INV-18` | `OK` |
-| `AC-SOL-01-9` | `Estándar` | `OK` |
-| `AC-SOL-01-10` | `Estándar` | `OK` |
-| `AC-SOL-01-11` | `Estándar` | `OK` |
-| `AC-SOL-02-1` | Ciclo de vida | `OK` |
-| `AC-SOL-02-2` | `RN-SOL-03`, `RN-SOL-04` | `OK` |
-| `AC-SOL-02-3` | `RN-SOL-03` | `OK` |
-| `AC-SOL-02-4` | `RN-SOL-04` | `OK` |
-| `AC-SOL-02-5` | `RN-CTX-05` | `OK` |
-| `AC-SOL-02-6` | `RN-SOL-09` | `OK` |
-| `AC-SOL-03-1` | `RN-SOL-04` | `OK` |
-| `AC-SOL-03-2` | `RN-NEG-03` | `OK` |
-| `AC-SOL-03-3` | `RN-SOL-04` | `OK` |
-| `AC-SOL-04-1` | `RN-SOL-05` | `OK` |
-| `AC-SOL-04-2` | `Estándar` | `OK` |
-| `AC-SOL-05-1` | `RN-SOL-02` | `OK` |
-| `AC-SOL-05-2` | `RN-INV-02`, `RN-INV-24` | `OK` |
-| `AC-SOL-05-3` | `RN-INV-24` | `OK` |
-| `AC-SOL-05-4` | `Estándar` | `OK` |
-| `AC-SOL-05-5` | `RN-INV-11` | `OK` |
-| `AC-SOL-05-6` | `RN-SOL-02`, `RN-NOT-01` | `OK` |
-| `AC-SOL-06-1` | Ciclo de vida | `OK` |
-| `AC-SOL-06-2` | Ciclo de vida, `Estándar` | `OK` |
-| `AC-SOL-06-3` | `RN-PRE-02` | `OK` |
-| `AC-SOL-06-4` | `RN-INV-11` | `OK` |
-| `AC-SOL-06-5` | `RN-SOL-11` | `OK` |
-| `AC-SOL-06-6` | `RN-SOL-11` | `OK` |
-| `AC-SOL-07-1` | `RN-SOL-05` | `OK` |
-| `AC-SOL-07-2` | `RN-SOL-06`, `RN-SOL-08` | `OK` |
-| `AC-SOL-07-3` | `RN-NEG-03` | `OK` |
-| `AC-SOL-07-4` | `RN-PRE-02` | `OK` |
-| `AC-SOL-07-5` | `RN-SOL-08` | `OK` |
-| `AC-SOL-08-1` | `RN-SOL-07`, `RN-PRE-02` | `OK` |
-| `AC-SOL-08-2` | `RN-NEG-03` | `OK` |
-| `AC-SOL-08-3` | `RN-SOL-10` | `OK` |
-| `AC-SOL-09-1` | `RN-USR-05` | `OK` |
-| `AC-SOL-09-2` | `RN-SOL-04` | `OK` |
-| `AC-SOL-09-3` | `RN-PRE-17` | `OK` |
-| `AC-SOL-09-4` | `Estándar` | `OK` |
-| `AC-SOL-09-5` | `RN-NOT-01` | `OK` |
-| `AC-SOL-09-6` | `RN-CTX-02` | `OK` |
-| `AC-SOL-09-7` | `RN-NOT-02` | `OK` |
+| `AC-SOL-01-1` | `RN-NEG-03`, `RN-NEG-04` | Sin ejecutar |
+| `AC-SOL-01-2` | `Estándar` | Sin ejecutar |
+| `AC-SOL-01-3` | `RN-NEG-01` | Sin ejecutar |
+| `AC-SOL-01-4` | `RN-NEG-02` | Sin ejecutar |
+| `AC-SOL-01-5` | `RN-CTX-06` | Sin ejecutar |
+| `AC-SOL-01-6` | `Estándar` | Sin ejecutar |
+| `AC-SOL-01-7` | `RN-NEG-05` | Sin ejecutar |
+| `AC-SOL-01-8` | `RN-INV-18` | Sin ejecutar |
+| `AC-SOL-01-9` | `Estándar` | Sin ejecutar |
+| `AC-SOL-01-10` | `Estándar` | Sin ejecutar |
+| `AC-SOL-01-11` | `Estándar` | Sin ejecutar |
+| `AC-SOL-02-1` | Ciclo de vida | Sin ejecutar |
+| `AC-SOL-02-2` | `RN-SOL-03`, `RN-SOL-04` | Sin ejecutar |
+| `AC-SOL-02-3` | `RN-SOL-03` | Sin ejecutar |
+| `AC-SOL-02-4` | `RN-SOL-04` | Sin ejecutar |
+| `AC-SOL-02-5` | `RN-CTX-05` | Sin ejecutar |
+| `AC-SOL-02-6` | `RN-SOL-09` | Sin ejecutar |
+| `AC-SOL-03-1` | `RN-SOL-04` | Sin ejecutar |
+| `AC-SOL-03-2` | `RN-NEG-03` | Sin ejecutar |
+| `AC-SOL-03-3` | `RN-SOL-04` | Sin ejecutar |
+| `AC-SOL-04-1` | `RN-SOL-05` | Sin ejecutar |
+| `AC-SOL-04-2` | `Estándar` | Sin ejecutar |
+| `AC-SOL-05-1` | `RN-SOL-02` | Sin ejecutar |
+| `AC-SOL-05-2` | `RN-INV-02`, `RN-INV-24` | Sin ejecutar |
+| `AC-SOL-05-3` | `RN-INV-24` | Sin ejecutar |
+| `AC-SOL-05-4` | `Estándar` | Sin ejecutar |
+| `AC-SOL-05-5` | `RN-INV-11` | Sin ejecutar |
+| `AC-SOL-05-6` | `RN-SOL-02`, `RN-NOT-01` | Sin ejecutar |
+| `AC-SOL-06-1` | Ciclo de vida | Sin ejecutar |
+| `AC-SOL-06-2` | Ciclo de vida, `Estándar` | Sin ejecutar |
+| `AC-SOL-06-3` | `RN-PRE-02` | Sin ejecutar |
+| `AC-SOL-06-4` | `RN-INV-11` | Sin ejecutar |
+| `AC-SOL-06-5` | `RN-SOL-11` | Sin ejecutar |
+| `AC-SOL-06-6` | `RN-SOL-11` | Sin ejecutar |
+| `AC-SOL-07-1` | `RN-SOL-05` | Sin ejecutar |
+| `AC-SOL-07-2` | `RN-SOL-06`, `RN-SOL-08` | Sin ejecutar |
+| `AC-SOL-07-3` | `RN-NEG-03` | Sin ejecutar |
+| `AC-SOL-07-4` | `RN-PRE-02` | Sin ejecutar |
+| `AC-SOL-07-5` | `RN-SOL-08` | Sin ejecutar |
+| `AC-SOL-08-1` | `RN-SOL-07`, `RN-PRE-02` | Sin ejecutar |
+| `AC-SOL-08-2` | `RN-NEG-03` | Sin ejecutar |
+| `AC-SOL-08-3` | `RN-SOL-10` | Sin ejecutar |
+| `AC-SOL-09-1` | `RN-USR-05` | Sin ejecutar |
+| `AC-SOL-09-2` | `RN-SOL-04` | Sin ejecutar |
+| `AC-SOL-09-3` | `RN-PRE-17` | Sin ejecutar |
+| `AC-SOL-09-4` | `Estándar` | Sin ejecutar |
+| `AC-SOL-09-5` | `RN-NOT-01` | Sin ejecutar |
+| `AC-SOL-09-6` | `RN-CTX-02` | Sin ejecutar |
+| `AC-SOL-09-7` | `RN-NOT-02` | Sin ejecutar |
 
 | US | ACs | Regla de negocio | Ciclo de vida | `Estándar` |
 |----|-----|------------------|---------------|------------|
@@ -996,7 +996,7 @@ Un criterio se marca `OK` o `GAP` **solo** cuando su test corre, nunca por lectu
 | `US-SOL-09` | 7 | 6 | 0 | 1 |
 | **Total** | **49** | **38** | **3** | **8** |
 
-**Ejecución:** **49 de 49** criterios en `OK`. **38** criterios se apoyan en una regla de negocio confirmada, **8** declaran un invariante técnico y
+**38** criterios se apoyan en una regla de negocio confirmada, **8** declaran un invariante técnico y
 **3** declaran el ciclo de vida. `AC-SOL-06-2` declara las dos últimas —la entrega es idempotente y su
 transición es del ciclo—, así que las tres columnas **no son excluyentes**: el total de la tabla cuenta
 criterios, no declaraciones.
