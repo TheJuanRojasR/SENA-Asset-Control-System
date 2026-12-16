@@ -103,6 +103,11 @@ export const authService = {
       return;
     }
 
+    const user = await userRepository.findAuthSession(decoded.userId);
+    if (!user || (decoded.sv ?? 0) !== user.sessionVersion) {
+      return;
+    }
+
     await userRepository.incrementSessionVersion(decoded.userId);
   },
 
