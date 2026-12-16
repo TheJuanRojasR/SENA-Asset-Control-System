@@ -2199,6 +2199,7 @@ describe('Inventory endpoints', () => {
         itemId: parentItem.id,
         serialNumber: `${parentCode}-U-001`,
         ownership: 'SENA',
+        ...(parentState ? { physicalState: parentState } : {}),
       });
       const pieceUnit = await createUnitViaApi({
         itemId: pieceItem.id,
@@ -2209,12 +2210,6 @@ describe('Inventory endpoints', () => {
         .post(`/api/inventory/${parentUnit.body.data.unit.id}/assemble`)
         .set('Authorization', authHeader(admin))
         .send({ childUnitIds: [pieceUnit.body.data.unit.id] });
-      if (parentState) {
-        await request(app)
-          .put(`/api/inventory/${parentUnit.body.data.unit.id}`)
-          .set('Authorization', authHeader(admin))
-          .send({ physicalState: parentState });
-      }
       return {
         parentItem,
         pieceItem,
