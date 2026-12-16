@@ -4,11 +4,7 @@ import itemRoutes from '../../src/routes/item.routes.js';
 import inventoryRoutes from '../../src/routes/inventory.routes.js';
 import { errorHandler } from '../../src/middlewares/errorHandler.js';
 import { prismaTest, resetDatabase } from '../helpers/prisma.js';
-import {
-  createAdminUser,
-  createInstructorUser,
-  generateAccessToken,
-} from '../helpers/auth.js';
+import { createAdminUser, createInstructorUser, generateAccessToken } from '../helpers/auth.js';
 
 /**
  * Tests de verificación del Módulo 04 — Ítems y componentes.
@@ -66,9 +62,7 @@ async function createItemRecord(overrides = {}) {
 const createItemApi = (token, payload) =>
   request(app).post('/api/items').set('Authorization', token).send(payload);
 
-const getItemApi = (token, id) =>
-  request(app).get(`/api/items/${id}`).set('Authorization', token);
-
+const getItemApi = (token, id) => request(app).get(`/api/items/${id}`).set('Authorization', token);
 
 const serializablePayload = (categoryId, overrides = {}) => ({
   code: 'TAL-001',
@@ -114,9 +108,7 @@ describe('Módulo 04 — Ítems (US-ITE-01 y US-ITE-02)', () => {
       expect(response.body.data.item.code).toBe('TAL-001');
       expect(response.body.data.item.stock).toBe(0);
 
-      const listResponse = await request(app)
-        .get('/api/items')
-        .set('Authorization', token);
+      const listResponse = await request(app).get('/api/items').set('Authorization', token);
       const stored = listResponse.body.data.data.find((item) => item.code === 'TAL-001');
       expect(stored).toBeDefined();
       expect(stored.stock).toBe(0);
@@ -148,8 +140,9 @@ describe('Módulo 04 — Ítems (US-ITE-01 y US-ITE-02)', () => {
 
       expect(response.status).toBe(201);
       expect(response.body.data.item.inventoryUnits).toHaveLength(0);
-      expect(await prismaTest.inventoryUnit.count({ where: { itemId: response.body.data.item.id } }))
-        .toBe(0);
+      expect(
+        await prismaTest.inventoryUnit.count({ where: { itemId: response.body.data.item.id } })
+      ).toBe(0);
     });
 
     it('AC-ITE-01-4 — El instructor no puede registrar elementos (403 sin efectos)', async () => {
@@ -270,43 +263,53 @@ describe('Módulo 04 — Ítems (US-ITE-01 y US-ITE-02)', () => {
     it('AC-ITE-02-5 — Cada consumible declara su propio umbral y sin umbral no alerta', async () => {
       const { token } = await createAdminToken();
       const category = await createCategory();
-      await prismaTest.item.createMany({
-        data: [
-          // Umbral 5 con 3 disponibles: alerta.
-          {
+
+      // Umbral 5 con 3 disponibles: alerta.
+      const alertCreated = await request(app)
+        .post('/api/items')
+        .set('Authorization', token)
+        .send(
+          consumablePayload(category.id, {
             code: 'CON-ALERTA',
             name: 'Limpiador',
-            categoryId: category.id,
-            isConsumable: true,
-            ownership: 'DONATED',
             unit: 'FRASCO',
-            stock: 3,
+            initialQty: 3,
             minStock: 5,
-          },
-          // Umbral 10 con 20 disponibles: no alerta.
-          {
+          })
+        );
+      expect(alertCreated.status).toBe(201);
+      expect(alertCreated.body.data.item.minStock).toBe(5);
+
+      // Umbral 10 con 20 disponibles: no alerta.
+      const okCreated = await request(app)
+        .post('/api/items')
+        .set('Authorization', token)
+        .send(
+          consumablePayload(category.id, {
             code: 'CON-OK',
             name: 'Cinta',
-            categoryId: category.id,
-            isConsumable: true,
-            ownership: 'DONATED',
             unit: 'ROLLO',
-            stock: 20,
+            initialQty: 20,
             minStock: 10,
-          },
-          // Sin umbral y con stock 0: no alerta ni recibe valor por defecto.
-          {
+          })
+        );
+      expect(okCreated.status).toBe(201);
+      expect(okCreated.body.data.item.minStock).toBe(10);
+
+      // Sin umbral y con stock 0: no alerta ni recibe valor por defecto.
+      const noThresholdCreated = await request(app)
+        .post('/api/items')
+        .set('Authorization', token)
+        .send(
+          consumablePayload(category.id, {
             code: 'CON-SIN-UMBRAL',
             name: 'Estaño',
-            categoryId: category.id,
-            isConsumable: true,
-            ownership: 'DONATED',
             unit: 'METRO',
-            stock: 0,
-            minStock: null,
-          },
-        ],
-      });
+            initialQty: 0,
+          })
+        );
+      expect(noThresholdCreated.status).toBe(201);
+      expect(noThresholdCreated.body.data.item.minStock).toBeNull();
 
       const response = await request(app)
         .get('/api/inventory/low-stock')
@@ -321,6 +324,36 @@ describe('Módulo 04 — Ítems (US-ITE-01 y US-ITE-02)', () => {
       const alertItem = response.body.data.data.find((item) => item.code === 'CON-ALERTA');
       expect(alertItem.availableStock).toBe(3);
       expect(alertItem.minStock).toBe(5);
+    });
+
+    it('sanea PUT /api/items/:id e impide cambiar isConsumable, ownership, stock o isActive', async () => {
+      const { token } = await createAdminToken();
+      const category = await createCategory();
+      const created = await request(app)
+        .post('/api/items')
+        .set('Authorization', token)
+        .send(serializablePayload(category.id));
+      expect(created.status).toBe(201);
+      const itemId = created.body.data.item.id;
+
+      const updated = await request(app)
+        .put(`/api/items/${itemId}`)
+        .set('Authorization', token)
+        .send({
+          name: 'Taladro Renovado',
+          isConsumable: true,
+          ownership: 'DONATED',
+          stock: 99,
+          isActive: false,
+        });
+      expect(updated.status).toBe(200);
+
+      const stored = await prismaTest.item.findUnique({ where: { id: itemId } });
+      expect(stored.name).toBe('Taladro Renovado');
+      expect(stored.isConsumable).toBe(false);
+      expect(stored.ownership).toBe('SENA');
+      expect(stored.stock).toBe(0);
+      expect(stored.isActive).toBe(true);
     });
   });
 
@@ -574,18 +607,13 @@ describe('Módulo 04 — Ítems (US-ITE-01 y US-ITE-02)', () => {
         code: 'KIT-MIX',
         name: 'Kit mixto',
         categoryId: category.id,
-        components: [
-          { childItemId: serialized.id },
-          { childItemId: consumable.body.data.item.id },
-        ],
+        components: [{ childItemId: serialized.id }, { childItemId: consumable.body.data.item.id }],
       });
       expect(compound.status).toBe(201);
 
       const composition = await getItemApi(token, compound.body.data.item.id);
       const rows = composition.body.data.item.components;
-      const consumableRow = rows.find(
-        (row) => row.childItemId === consumable.body.data.item.id
-      );
+      const consumableRow = rows.find((row) => row.childItemId === consumable.body.data.item.id);
       const serializedRow = rows.find((row) => row.childItemId === serialized.id);
       expect(consumableRow.childItem.isConsumable).toBe(true);
       expect(serializedRow.childItem.isConsumable).toBe(false);
@@ -593,22 +621,44 @@ describe('Módulo 04 — Ítems (US-ITE-01 y US-ITE-02)', () => {
 
     it('AC-ITE-04-3 — Un componente presente pero agotado figura como presente', async () => {
       const { token } = await createAdminToken();
-      const exhausted = await createItemRecord({ stock: 0 });
+      const battery = await createItemRecord({ name: 'Batería' });
       const compound = await createItemApi(token, {
         code: 'KIT-AGOTADO',
-        name: 'Kit con componente agotado',
-        categoryId: exhausted.categoryId,
-        components: [{ childItemId: exhausted.id }],
+        name: 'Kit con componente averiado presente',
+        categoryId: battery.categoryId,
+        components: [{ childItemId: battery.id, quantity: 1 }],
       });
       expect(compound.status).toBe(201);
+      const compoundId = compound.body.data.item.id;
 
-      const composition = await getItemApi(token, compound.body.data.item.id);
+      const parentUnit = await prismaTest.inventoryUnit.create({
+        data: { itemId: compoundId, serialNumber: 'KIT-AGO-P1', status: 'AVAILABLE' },
+      });
+      const childUnit = await prismaTest.inventoryUnit.create({
+        data: {
+          itemId: battery.id,
+          serialNumber: 'BAT-AGO-C1',
+          status: 'AVAILABLE',
+          physicalState: 'DAMAGED',
+          parentUnitId: parentUnit.id,
+        },
+      });
+      expect(childUnit.id).toBeDefined();
+
+      const composition = await getItemApi(token, compoundId);
       const row = composition.body.data.item.components.find(
-        (component) => component.childItemId === exhausted.id
+        (component) => component.childItemId === battery.id
       );
       expect(row).toBeDefined();
-      // Presencia ≠ funcionamiento: agotado no es faltante.
-      expect(row.missing).toBeUndefined();
+      expect(row.quantity).toBe(1);
+
+      // Presencia ≠ funcionamiento: físicamente ensamblada aunque averiada, no es faltante.
+      const detail = await request(app)
+        .get(`/api/inventory/${parentUnit.id}/detail`)
+        .set('Authorization', token);
+      expect(detail.status).toBe(200);
+      expect(detail.body.data.unit.isComplete).toBe(true);
+      expect(detail.body.data.unit.missingComponents).toEqual([]);
     });
   });
 
@@ -679,15 +729,43 @@ describe('Módulo 04 — Ítems (US-ITE-01 y US-ITE-02)', () => {
 
       const composition = await getItemApi(token, itemId);
       expect(
-        composition.body.data.item.components.some(
-          (row) => row.childItemId === component.id
-        )
+        composition.body.data.item.components.some((row) => row.childItemId === component.id)
       ).toBe(true);
 
       const childAfter = await prismaTest.inventoryUnit.findUnique({
         where: { id: childUnit.id },
       });
       expect(childAfter.parentUnitId).toBe(parentUnit.id);
+
+      // Reducir cantidad de un componente existente (2 → 1) con unidades ensambladas
+      // también equivale a quitar parte del componente y se rechaza con 409.
+      const qtyComponent = await createItemRecord({ name: 'Cable HDMI' });
+      const qtyCompound = await createItemApi(token, {
+        code: 'KIT-QTY-REDUCE',
+        name: 'Kit con cantidad 2',
+        categoryId: qtyComponent.categoryId,
+        components: [{ childItemId: qtyComponent.id, quantity: 2 }],
+      });
+      expect(qtyCompound.status).toBe(201);
+      const qtyCompoundId = qtyCompound.body.data.item.id;
+      const qtyParent = await prismaTest.inventoryUnit.create({
+        data: { itemId: qtyCompoundId, serialNumber: 'KIT-QR-P1', status: 'AVAILABLE' },
+      });
+      await prismaTest.inventoryUnit.create({
+        data: {
+          itemId: qtyComponent.id,
+          serialNumber: 'CAB-QR-C1',
+          status: 'AVAILABLE',
+          parentUnitId: qtyParent.id,
+        },
+      });
+
+      const reduceResponse = await request(app)
+        .put(`/api/items/${qtyCompoundId}`)
+        .set('Authorization', token)
+        .send({ components: [{ childItemId: qtyComponent.id, quantity: 1 }] });
+      expect(reduceResponse.status).toBe(409);
+      expect(reduceResponse.body.code).toBe('COMPONENT_ASSEMBLED');
     });
   });
 });
