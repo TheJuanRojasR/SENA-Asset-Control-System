@@ -128,10 +128,7 @@ const getReturns = (token, params = {}) =>
   request(app).get('/api/loans/returns').query(params).set('Authorization', token);
 
 const getPending = (token, requestId) =>
-  request(app)
-    .get('/api/loans/pending')
-    .query({ requestId })
-    .set('Authorization', token);
+  request(app).get('/api/loans/pending').query({ requestId }).set('Authorization', token);
 
 const postReturn = (token, body) =>
   request(app).post('/api/loans/return').set('Authorization', token).send(body);
@@ -340,17 +337,23 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
 
       const emptyResponse = await postReturn(admin.token, { returns: [] });
       expect(emptyResponse.status).toBe(400);
+      expect(JSON.stringify(emptyResponse.body).toLowerCase()).toContain('al menos una unidad');
       expect(await countReturns()).toBe(0);
       const stillLoaned = await prismaTest.requestItemUnit.findMany({
         where: { requestItemId: requestItem.id },
       });
       stillLoaned.forEach((row) => expect(row.returnedAt).toBeNull());
-      expect((await prismaTest.request.findUnique({ where: { id: requestItem.requestId } })).status)
-        .toBe('DELIVERED');
+      expect(
+        (await prismaTest.request.findUnique({ where: { id: requestItem.requestId } })).status
+      ).toBe('DELIVERED');
 
       // Selección de un subconjunto: 2 de 3.
       const threeItem = await createItem(category.id, { name: 'Tres unidades' });
-      const three = [await createUnit(threeItem.id), await createUnit(threeItem.id), await createUnit(threeItem.id)];
+      const three = [
+        await createUnit(threeItem.id),
+        await createUnit(threeItem.id),
+        await createUnit(threeItem.id),
+      ];
       await createDeliveredLoan({
         requesterId: instructor.user.id,
         itemId: threeItem.id,
@@ -368,7 +371,11 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
 
     it('AC-PRE-02-2 — La devolución puede ser parcial y lo no devuelto sigue prestado', async () => {
       const item = await createItem(category.id);
-      const units = [await createUnit(item.id), await createUnit(item.id), await createUnit(item.id)];
+      const units = [
+        await createUnit(item.id),
+        await createUnit(item.id),
+        await createUnit(item.id),
+      ];
       const { request } = await createDeliveredLoan({
         requesterId: instructor.user.id,
         itemId: item.id,
@@ -392,16 +399,26 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
       expect(remaining.requester.id).toBe(instructor.user.id);
       expect(new Date(remaining.pickupDate).toISOString().slice(0, 10)).toBe(dateOffset(-4));
 
-      // Solicitud PARTIALLY_DELIVERED: vuelve una de las dos entregadas y sigue igual.
+      // Solicitud PARTIALLY_DELIVERED: vuelve una de las dos entregadas y la tercera pendiente
+      // sigue reservada/comprometida sin entregarse.
       const partialItem = await createItem(category.id, { name: 'Parcial' });
       const deliveredUnits = [await createUnit(partialItem.id), await createUnit(partialItem.id)];
-      const { request: partialRequest } = await createDeliveredLoan({
-        requesterId: instructor.user.id,
-        itemId: partialItem.id,
-        units: deliveredUnits,
-        status: 'PARTIALLY_DELIVERED',
-        approvedQty: 3,
-        deliveredQty: 2,
+      const pendingUnit = await createUnit(partialItem.id, { status: 'RESERVED' });
+      const { request: partialRequest, requestItem: partialRequestItem } =
+        await createDeliveredLoan({
+          requesterId: instructor.user.id,
+          itemId: partialItem.id,
+          units: deliveredUnits,
+          status: 'PARTIALLY_DELIVERED',
+          approvedQty: 3,
+          deliveredQty: 2,
+        });
+      await prismaTest.requestItemUnit.create({
+        data: {
+          requestItemId: partialRequestItem.id,
+          inventoryUnitId: pendingUnit.id,
+          loanedAt: null,
+        },
       });
 
       const partialResponse = await postReturn(admin.token, {
@@ -416,6 +433,15 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
         where: { inventoryUnitId: deliveredUnits[1].id },
       });
       expect(stillLoanedPartial.returnedAt).toBeNull();
+      const pendingAssignment = await prismaTest.requestItemUnit.findFirst({
+        where: { requestItemId: partialRequestItem.id, inventoryUnitId: pendingUnit.id },
+      });
+      expect(pendingAssignment.loanedAt).toBeNull();
+      expect(pendingAssignment.returnedAt).toBeNull();
+      const pendingUnitAfter = await prismaTest.inventoryUnit.findUnique({
+        where: { id: pendingUnit.id },
+      });
+      expect(pendingUnitAfter.status).toBe('RESERVED');
       expect(request.id).toBeDefined();
     });
 
@@ -462,7 +488,11 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
     it('AC-PRE-02-4 — La unidad devuelta registra fecha y vuelve a estar disponible', async () => {
       const item = await createItem(category.id);
       const unit = await createUnit(item.id);
-      await createDeliveredLoan({ requesterId: instructor.user.id, itemId: item.id, units: [unit] });
+      await createDeliveredLoan({
+        requesterId: instructor.user.id,
+        itemId: item.id,
+        units: [unit],
+      });
 
       const response = await postReturn(admin.token, {
         returns: [returnPayload(unit.serialNumber)],
@@ -479,9 +509,7 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
       expect(assignment.returnedAt).not.toBeNull();
 
       const loans = await getLoans(admin.token);
-      expect(loans.body.data.data.map((row) => row.serialNumber)).not.toContain(
-        unit.serialNumber
-      );
+      expect(loans.body.data.data.map((row) => row.serialNumber)).not.toContain(unit.serialNumber);
     });
 
     it('AC-PRE-02-5 — Devolver una unidad que no está prestada en esa solicitud se rechaza sin efectos', async () => {
@@ -587,7 +615,11 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
     it('AC-PRE-02-7 — La condición actualiza el estado físico en la misma operación', async () => {
       const item = await createItem(category.id);
       const unit = await createUnit(item.id);
-      await createDeliveredLoan({ requesterId: instructor.user.id, itemId: item.id, units: [unit] });
+      await createDeliveredLoan({
+        requesterId: instructor.user.id,
+        itemId: item.id,
+        units: [unit],
+      });
 
       const response = await postReturn(admin.token, {
         returns: [
@@ -691,19 +723,16 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
 
       const before = await countReturns();
       const response = await postReturn(admin.token, {
-        returns: [
-          { serialNumber: units[0].serialNumber },
-          { serialNumber: units[1].serialNumber },
-        ],
+        returns: [{ serialNumber: units[0].serialNumber }, { serialNumber: units[1].serialNumber }],
       });
       expect(response.status).toBe(400);
       expect(JSON.stringify(response.body).toLowerCase()).toContain('condici');
       expect(await countReturns()).toBe(before);
-      units.forEach(async (unit) => {
+      for (const unit of units) {
         const stored = await prismaTest.inventoryUnit.findUnique({ where: { id: unit.id } });
         expect(stored.status).toBe('LOANED');
         expect(stored.physicalState).toBe('GOOD');
-      });
+      }
 
       const validResponse = await postReturn(admin.token, {
         returns: [returnPayload(units[0].serialNumber), returnPayload(units[1].serialNumber)],
@@ -736,9 +765,52 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
       });
       const pending = await getPending(admin.token, consumableRequest.id);
       expect(pending.status).toBe(200);
-      expect(
-        pending.body.data.data.some((row) => row.item.id === consumable.id)
-      ).toBe(false);
+      expect(pending.body.data.data.some((row) => row.item.id === consumable.id)).toBe(false);
+    });
+
+    it('acepta literales SIN_DAÑO/DAÑADO (RN-PRE-10) y permite devolver una unidad con historial previo', async () => {
+      const item = await createItem(category.id, { name: 'Con historial' });
+      const unit = await createUnit(item.id);
+
+      // Primer préstamo y primera devolución usando el literal literal `SIN_DAÑO` de RN-PRE-10.
+      await createDeliveredLoan({
+        requesterId: instructor.user.id,
+        itemId: item.id,
+        units: [unit],
+      });
+      const firstReturn = await postReturn(admin.token, {
+        returns: [
+          {
+            serialNumber: unit.serialNumber,
+            functioning: 'FUNCIONA',
+            damageState: 'SIN_DAÑO',
+            description: 'Primer retorno limpio',
+          },
+        ],
+      });
+      expect(firstReturn.status).toBe(200);
+
+      // Segundo préstamo sobre la misma unidad y segunda devolución con `DAÑADO`.
+      await createDeliveredLoan({
+        requesterId: instructor.user.id,
+        itemId: item.id,
+        units: [unit],
+      });
+      const secondReturn = await postReturn(admin.token, {
+        returns: [
+          {
+            serialNumber: unit.serialNumber,
+            functioning: 'FUNCIONA_CON_FALLA',
+            damageState: 'DAÑADO',
+            description: 'Segundo retorno con daño',
+          },
+        ],
+      });
+      expect(secondReturn.status).toBe(200);
+
+      const stored = await prismaTest.inventoryUnit.findUnique({ where: { id: unit.id } });
+      expect(stored.status).toBe('AVAILABLE');
+      expect(stored.physicalState).toBe('REGULAR');
     });
   });
 });
