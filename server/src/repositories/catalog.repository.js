@@ -20,13 +20,14 @@ const catalogItemSelect = {
 
 const reservationSelect = {
   requestItemUnits: {
-    where: { returnedAt: null },
+    where: { returnedAt: null, lostAt: null },
     select: {
       requestItem: {
         select: {
           request: {
             select: {
               status: true,
+              pickupDate: true,
               requestDate: true,
               estimatedDate: true,
             },

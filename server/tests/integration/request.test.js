@@ -678,10 +678,7 @@ describe('Request endpoints', () => {
     const dayString = (date) => new Date(date).toISOString().slice(0, 10);
 
     const postRequest = (payload, token = instructor) =>
-      request(app)
-        .post('/api/requests')
-        .set('Authorization', authHeader(token))
-        .send(payload);
+      request(app).post('/api/requests').set('Authorization', authHeader(token)).send(payload);
 
     const assignmentsOf = (itemId) =>
       prismaTest.requestItemUnit.count({
@@ -713,20 +710,30 @@ describe('Request endpoints', () => {
     it('AC-SOL-01-2 — Sin disponibilidad suficiente se rechaza y no se reserva nada', async () => {
       await seedUnits(item.id, 3);
 
+      const prior = await postRequest({
+        items: [{ itemId: item.id, requestedQty: 1 }],
+        pickupDate: dayOffset(1),
+        estimatedDate: dayOffset(2),
+      });
+      expect(prior.status).toBe(201);
+
       const response = await postRequest({
-        items: [{ itemId: item.id, requestedQty: 5 }],
+        items: [{ itemId: item.id, requestedQty: 3 }],
         pickupDate: dayOffset(1),
         estimatedDate: dayOffset(2),
       });
 
       expect(response.status).toBe(409);
-      expect(await prismaTest.request.count()).toBe(0);
-      expect(await assignmentsOf(item.id)).toBe(0);
+      expect(response.body.message || JSON.stringify(response.body)).toContain(
+        'Disponible: 2, solicitado: 3'
+      );
+      expect(await prismaTest.request.count()).toBe(1);
+      expect(await assignmentsOf(item.id)).toBe(1);
       expect(
         await prismaTest.inventoryUnit.count({
           where: { itemId: item.id, status: 'RESERVED' },
         })
-      ).toBe(0);
+      ).toBe(1);
     });
 
     it('AC-SOL-01-3 — Dos solicitudes con rangos que no se solapan se aceptan ambas', async () => {
@@ -767,14 +774,34 @@ describe('Request endpoints', () => {
       });
       expect(overlapping.status).toBe(409);
       expect(await prismaTest.request.count()).toBe(1);
+
+      // El solapamiento aún alcanza si hay unidades suficientes (3 unidades, 1 reservada, nueva de 2).
+      const enoughItem = await prismaTest.item.create({
+        data: { code: 'LAPTOP-SOL-4', name: 'Portátil adicional', categoryId: category.id },
+      });
+      await seedUnits(enoughItem.id, 3);
+      const firstEnough = await postRequest({
+        items: [{ itemId: enoughItem.id, requestedQty: 1 }],
+        pickupDate: dayOffset(1),
+        estimatedDate: dayOffset(4),
+      });
+      expect(firstEnough.status).toBe(201);
+
+      const overlappingAccepted = await postRequest(
+        {
+          items: [{ itemId: enoughItem.id, requestedQty: 2 }],
+          pickupDate: dayOffset(3),
+          estimatedDate: dayOffset(6),
+        },
+        otherInstructor
+      );
+      expect(overlappingAccepted.status).toBe(201);
+      expect(await assignmentsOf(enoughItem.id)).toBe(3);
     });
 
     it('AC-SOL-01-5 — El administrador no puede crear solicitudes', async () => {
       await seedUnits(item.id, 1);
-      const response = await postRequest(
-        { items: [{ itemId: item.id, requestedQty: 1 }] },
-        admin
-      );
+      const response = await postRequest({ items: [{ itemId: item.id, requestedQty: 1 }] }, admin);
       expect(response.status).toBe(403);
       expect(await prismaTest.request.count()).toBe(0);
     });
@@ -800,6 +827,22 @@ describe('Request endpoints', () => {
       });
       expect(response.status).toBe(409);
       expect(await assignmentsOf(item.id)).toBe(0);
+
+      const mixedItem = await prismaTest.item.create({
+        data: { code: 'LAPTOP-SOL-7', name: 'Portátil mixto', categoryId: category.id },
+      });
+      await seedUnits(mixedItem.id, 1, 'AVAILABLE');
+      await seedUnits(mixedItem.id, 1, 'LOANED');
+      const exceeded = await postRequest({
+        items: [{ itemId: mixedItem.id, requestedQty: 2 }],
+        pickupDate: dayOffset(1),
+        estimatedDate: dayOffset(2),
+      });
+      expect(exceeded.status).toBe(409);
+      expect(exceeded.body.message || JSON.stringify(exceeded.body)).toContain(
+        'Disponible: 1, solicitado: 2'
+      );
+      expect(await assignmentsOf(mixedItem.id)).toBe(0);
     });
 
     it('AC-SOL-01-8 — Una cantidad decimal de un consumible se rechaza', async () => {
@@ -832,6 +875,15 @@ describe('Request endpoints', () => {
       expect(response.status).toBe(400);
       expect(await prismaTest.request.count()).toBe(0);
       expect(await assignmentsOf(item.id)).toBe(0);
+
+      const todayResponse = await postRequest({
+        items: [{ itemId: item.id, requestedQty: 1 }],
+        pickupDate: dayOffset(0),
+        estimatedDate: dayOffset(1),
+      });
+      expect(todayResponse.status).toBe(201);
+      expect(dayString(todayResponse.body.data.request.pickupDate)).toBe(dayString(dayOffset(0)));
+      expect(await assignmentsOf(item.id)).toBe(1);
     });
 
     it('AC-SOL-01-10 — Una fecha estimada anterior a la de retiro se rechaza', async () => {
@@ -881,7 +933,12 @@ describe('Request endpoints', () => {
       return secondItem;
     };
 
-    const createRequestWith = async ({ lines, user = instructor, pickupOffset = 1, estOffset = 3 }) => {
+    const createRequestWith = async ({
+      lines,
+      user = instructor,
+      pickupOffset = 1,
+      estOffset = 3,
+    }) => {
       const response = await request(app)
         .post('/api/requests')
         .set('Authorization', authHeader(user))
@@ -946,6 +1003,17 @@ describe('Request endpoints', () => {
       expect(reduced.body.data.request.requestItems[0].requestedQty).toBe(3);
       expect(reduced.body.data.request.requestItems[0].approvedQty).toBe(2);
       expect(reduced.body.data.request.approvalNote).toBe('Solo hay dos operativas');
+      expect(
+        await prismaTest.requestItemUnit.count({
+          where: { requestItem: { requestId: oneLineId } },
+        })
+      ).toBe(2);
+      expect(
+        await prismaTest.inventoryUnit.count({ where: { itemId: item.id, status: 'RESERVED' } })
+      ).toBe(2);
+      expect(
+        await prismaTest.inventoryUnit.count({ where: { itemId: item.id, status: 'AVAILABLE' } })
+      ).toBe(2);
 
       const second = await createSecondItem();
       await seedUnits(item.id, 3);
@@ -975,6 +1043,14 @@ describe('Request endpoints', () => {
       );
       expect(totalRequested).toBe(5);
       expect(totalApproved).toBe(4);
+      expect(
+        await prismaTest.requestItemUnit.count({
+          where: { requestItem: { requestId: twoLinesId } },
+        })
+      ).toBe(4);
+      expect(
+        await prismaTest.inventoryUnit.count({ where: { itemId: second.id, status: 'RESERVED' } })
+      ).toBe(1);
     });
 
     it('AC-SOL-02-3 — No se puede aprobar una cantidad mayor a la solicitada', async () => {
@@ -1189,9 +1265,7 @@ describe('Request endpoints', () => {
         .set('Authorization', authHeader(admin));
 
     const pack = (requestId) =>
-      request(app)
-        .put(`/api/requests/${requestId}/pack`)
-        .set('Authorization', authHeader(admin));
+      request(app).put(`/api/requests/${requestId}/pack`).set('Authorization', authHeader(admin));
 
     const deliver = async (requestId) => {
       await request(app)
@@ -1339,7 +1413,9 @@ describe('Request endpoints', () => {
       expect(pieceRequest.status).toBe(201);
       expect((await deliver(pieceRequest.body.data.request.id)).status).toBe(200);
 
-      const created = await createRequestWith({ lines: [{ itemId: compound.id, requestedQty: 1 }] });
+      const created = await createRequestWith({
+        lines: [{ itemId: compound.id, requestedQty: 1 }],
+      });
       const requestId = created.body.data.request.id;
       await approve(requestId);
       const before = await assignmentsFor(requestId);
@@ -1348,6 +1424,37 @@ describe('Request endpoints', () => {
       expect(response.status).toBe(409);
       expect(await requestStatus(requestId)).toBe('APPROVED');
       expect(await assignmentsFor(requestId)).toBe(before);
+
+      // Pieza obligatoria reservada (sin entregar) por otra solicitud en rango solapado.
+      const reservedPiece = await prismaTest.item.create({
+        data: { code: 'CMP-RSV', name: 'Pieza reservada', categoryId: category.id },
+      });
+      const compoundReserved = await createCompound({
+        name: 'Compuesto con pieza reservada',
+        components: [{ item: reservedPiece }],
+      });
+      const parentReserved = await createUnit(compoundReserved, 'CMP-RSV-P-001');
+      const childReserved = await createUnit(reservedPiece, 'CMP-RSV-C-001');
+      await prismaTest.inventoryUnit.update({
+        where: { id: childReserved.id },
+        data: { parentUnitId: parentReserved.id },
+      });
+
+      const overlappingPieceRequest = await createRequestWith({
+        lines: [{ itemId: reservedPiece.id, requestedQty: 1 }],
+        user: otherInstructor,
+      });
+      expect(overlappingPieceRequest.status).toBe(201);
+
+      const compoundReq = await createRequestWith({
+        lines: [{ itemId: compoundReserved.id, requestedQty: 1 }],
+      });
+      expect(compoundReq.status).toBe(201);
+      const compoundReqId = compoundReq.body.data.request.id;
+      await approve(compoundReqId);
+      const packReserved = await pack(compoundReqId);
+      expect(packReserved.status).toBe(409);
+      expect(await requestStatus(compoundReqId)).toBe('APPROVED');
     });
 
     it('AC-SOL-05-3 — Si falta un opcional, se empaca y se documenta', async () => {
@@ -1359,10 +1466,7 @@ describe('Request endpoints', () => {
       });
       const compound = await createCompound({
         name: 'Compuesto con opcional',
-        components: [
-          { item: requiredPiece },
-          { item: optionalPiece, isRequired: false },
-        ],
+        components: [{ item: requiredPiece }, { item: optionalPiece, isRequired: false }],
       });
       const parentUnit = await createUnit(compound, 'CMP-RO-P-001');
       const requiredUnit = await createUnit(requiredPiece, 'CMP-RO-C-001');
@@ -1371,7 +1475,9 @@ describe('Request endpoints', () => {
         data: { parentUnitId: parentUnit.id },
       });
 
-      const created = await createRequestWith({ lines: [{ itemId: compound.id, requestedQty: 1 }] });
+      const created = await createRequestWith({
+        lines: [{ itemId: compound.id, requestedQty: 1 }],
+      });
       const requestId = created.body.data.request.id;
       await approve(requestId);
 
@@ -1472,7 +1578,6 @@ const requestRepository = {
           },
         },
       },
-    
-});
+    });
   },
 };
