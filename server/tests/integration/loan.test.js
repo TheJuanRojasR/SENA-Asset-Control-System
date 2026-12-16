@@ -128,17 +128,13 @@ const getReturns = (token, params = {}) =>
   request(app).get('/api/loans/returns').query(params).set('Authorization', token);
 
 const getPending = (token, requestId) =>
-  request(app)
-    .get('/api/loans/pending')
-    .query({ requestId })
-    .set('Authorization', token);
+  request(app).get('/api/loans/pending').query({ requestId }).set('Authorization', token);
 
 const postReturn = (token, body) =>
   request(app).post('/api/loans/return').set('Authorization', token).send(body);
 
 const countReturns = () =>
   prismaTest.requestItemUnit.count({ where: { returnedAt: { not: null } } });
-
 
 const getDamageTasks = (token, params = {}) =>
   request(app).get('/api/loans/damage-tasks').query(params).set('Authorization', token);
@@ -152,8 +148,7 @@ const resolveDamageTask = (token, id, body = {}) =>
 const postLoss = (token, body) =>
   request(app).post('/api/loans/loss').set('Authorization', token).send(body);
 
-const countLossMovements = () =>
-  prismaTest.movement.count({ where: { type: 'DISPOSAL' } });
+const countLossMovements = () => prismaTest.movement.count({ where: { type: 'DISPOSAL' } });
 
 const countOpenTasks = async (token) => {
   const response = await getDamageTasks(token, { status: 'OPEN' });
@@ -361,17 +356,23 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
 
       const emptyResponse = await postReturn(admin.token, { returns: [] });
       expect(emptyResponse.status).toBe(400);
+      expect(JSON.stringify(emptyResponse.body).toLowerCase()).toContain('al menos una unidad');
       expect(await countReturns()).toBe(0);
       const stillLoaned = await prismaTest.requestItemUnit.findMany({
         where: { requestItemId: requestItem.id },
       });
       stillLoaned.forEach((row) => expect(row.returnedAt).toBeNull());
-      expect((await prismaTest.request.findUnique({ where: { id: requestItem.requestId } })).status)
-        .toBe('DELIVERED');
+      expect(
+        (await prismaTest.request.findUnique({ where: { id: requestItem.requestId } })).status
+      ).toBe('DELIVERED');
 
       // Selección de un subconjunto: 2 de 3.
       const threeItem = await createItem(category.id, { name: 'Tres unidades' });
-      const three = [await createUnit(threeItem.id), await createUnit(threeItem.id), await createUnit(threeItem.id)];
+      const three = [
+        await createUnit(threeItem.id),
+        await createUnit(threeItem.id),
+        await createUnit(threeItem.id),
+      ];
       await createDeliveredLoan({
         requesterId: instructor.user.id,
         itemId: threeItem.id,
@@ -389,7 +390,11 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
 
     it('AC-PRE-02-2 — La devolución puede ser parcial y lo no devuelto sigue prestado', async () => {
       const item = await createItem(category.id);
-      const units = [await createUnit(item.id), await createUnit(item.id), await createUnit(item.id)];
+      const units = [
+        await createUnit(item.id),
+        await createUnit(item.id),
+        await createUnit(item.id),
+      ];
       const { request } = await createDeliveredLoan({
         requesterId: instructor.user.id,
         itemId: item.id,
@@ -413,16 +418,26 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
       expect(remaining.requester.id).toBe(instructor.user.id);
       expect(new Date(remaining.pickupDate).toISOString().slice(0, 10)).toBe(dateOffset(-4));
 
-      // Solicitud PARTIALLY_DELIVERED: vuelve una de las dos entregadas y sigue igual.
+      // Solicitud PARTIALLY_DELIVERED: vuelve una de las dos entregadas y la tercera pendiente
+      // sigue reservada/comprometida sin entregarse.
       const partialItem = await createItem(category.id, { name: 'Parcial' });
       const deliveredUnits = [await createUnit(partialItem.id), await createUnit(partialItem.id)];
-      const { request: partialRequest } = await createDeliveredLoan({
-        requesterId: instructor.user.id,
-        itemId: partialItem.id,
-        units: deliveredUnits,
-        status: 'PARTIALLY_DELIVERED',
-        approvedQty: 3,
-        deliveredQty: 2,
+      const pendingUnit = await createUnit(partialItem.id, { status: 'RESERVED' });
+      const { request: partialRequest, requestItem: partialRequestItem } =
+        await createDeliveredLoan({
+          requesterId: instructor.user.id,
+          itemId: partialItem.id,
+          units: deliveredUnits,
+          status: 'PARTIALLY_DELIVERED',
+          approvedQty: 3,
+          deliveredQty: 2,
+        });
+      await prismaTest.requestItemUnit.create({
+        data: {
+          requestItemId: partialRequestItem.id,
+          inventoryUnitId: pendingUnit.id,
+          loanedAt: null,
+        },
       });
 
       const partialResponse = await postReturn(admin.token, {
@@ -437,6 +452,15 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
         where: { inventoryUnitId: deliveredUnits[1].id },
       });
       expect(stillLoanedPartial.returnedAt).toBeNull();
+      const pendingAssignment = await prismaTest.requestItemUnit.findFirst({
+        where: { requestItemId: partialRequestItem.id, inventoryUnitId: pendingUnit.id },
+      });
+      expect(pendingAssignment.loanedAt).toBeNull();
+      expect(pendingAssignment.returnedAt).toBeNull();
+      const pendingUnitAfter = await prismaTest.inventoryUnit.findUnique({
+        where: { id: pendingUnit.id },
+      });
+      expect(pendingUnitAfter.status).toBe('RESERVED');
       expect(request.id).toBeDefined();
     });
 
@@ -483,7 +507,11 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
     it('AC-PRE-02-4 — La unidad devuelta registra fecha y vuelve a estar disponible', async () => {
       const item = await createItem(category.id);
       const unit = await createUnit(item.id);
-      await createDeliveredLoan({ requesterId: instructor.user.id, itemId: item.id, units: [unit] });
+      await createDeliveredLoan({
+        requesterId: instructor.user.id,
+        itemId: item.id,
+        units: [unit],
+      });
 
       const response = await postReturn(admin.token, {
         returns: [returnPayload(unit.serialNumber)],
@@ -500,9 +528,7 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
       expect(assignment.returnedAt).not.toBeNull();
 
       const loans = await getLoans(admin.token);
-      expect(loans.body.data.data.map((row) => row.serialNumber)).not.toContain(
-        unit.serialNumber
-      );
+      expect(loans.body.data.data.map((row) => row.serialNumber)).not.toContain(unit.serialNumber);
     });
 
     it('AC-PRE-02-5 — Devolver una unidad que no está prestada en esa solicitud se rechaza sin efectos', async () => {
@@ -608,7 +634,11 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
     it('AC-PRE-02-7 — La condición actualiza el estado físico en la misma operación', async () => {
       const item = await createItem(category.id);
       const unit = await createUnit(item.id);
-      await createDeliveredLoan({ requesterId: instructor.user.id, itemId: item.id, units: [unit] });
+      await createDeliveredLoan({
+        requesterId: instructor.user.id,
+        itemId: item.id,
+        units: [unit],
+      });
 
       const response = await postReturn(admin.token, {
         returns: [
@@ -712,19 +742,16 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
 
       const before = await countReturns();
       const response = await postReturn(admin.token, {
-        returns: [
-          { serialNumber: units[0].serialNumber },
-          { serialNumber: units[1].serialNumber },
-        ],
+        returns: [{ serialNumber: units[0].serialNumber }, { serialNumber: units[1].serialNumber }],
       });
       expect(response.status).toBe(400);
       expect(JSON.stringify(response.body).toLowerCase()).toContain('condici');
       expect(await countReturns()).toBe(before);
-      units.forEach(async (unit) => {
+      for (const unit of units) {
         const stored = await prismaTest.inventoryUnit.findUnique({ where: { id: unit.id } });
         expect(stored.status).toBe('LOANED');
         expect(stored.physicalState).toBe('GOOD');
-      });
+      }
 
       const validResponse = await postReturn(admin.token, {
         returns: [returnPayload(units[0].serialNumber), returnPayload(units[1].serialNumber)],
@@ -757,9 +784,52 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
       });
       const pending = await getPending(admin.token, consumableRequest.id);
       expect(pending.status).toBe(200);
-      expect(
-        pending.body.data.data.some((row) => row.item.id === consumable.id)
-      ).toBe(false);
+      expect(pending.body.data.data.some((row) => row.item.id === consumable.id)).toBe(false);
+    });
+
+    it('acepta literales SIN_DAÑO/DAÑADO (RN-PRE-10) y permite devolver una unidad con historial previo', async () => {
+      const item = await createItem(category.id, { name: 'Con historial' });
+      const unit = await createUnit(item.id);
+
+      // Primer préstamo y primera devolución usando el literal literal `SIN_DAÑO` de RN-PRE-10.
+      await createDeliveredLoan({
+        requesterId: instructor.user.id,
+        itemId: item.id,
+        units: [unit],
+      });
+      const firstReturn = await postReturn(admin.token, {
+        returns: [
+          {
+            serialNumber: unit.serialNumber,
+            functioning: 'FUNCIONA',
+            damageState: 'SIN_DAÑO',
+            description: 'Primer retorno limpio',
+          },
+        ],
+      });
+      expect(firstReturn.status).toBe(200);
+
+      // Segundo préstamo sobre la misma unidad y segunda devolución con `DAÑADO`.
+      await createDeliveredLoan({
+        requesterId: instructor.user.id,
+        itemId: item.id,
+        units: [unit],
+      });
+      const secondReturn = await postReturn(admin.token, {
+        returns: [
+          {
+            serialNumber: unit.serialNumber,
+            functioning: 'FUNCIONA_CON_FALLA',
+            damageState: 'DAÑADO',
+            description: 'Segundo retorno con daño',
+          },
+        ],
+      });
+      expect(secondReturn.status).toBe(200);
+
+      const stored = await prismaTest.inventoryUnit.findUnique({ where: { id: unit.id } });
+      expect(stored.status).toBe('AVAILABLE');
+      expect(stored.physicalState).toBe('REGULAR');
     });
   });
 
@@ -770,7 +840,11 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
     it('AC-PRE-03-1 — Una devolución con daño queda registrada con su descripción', async () => {
       const item = await createItem(category.id);
       const unit = await createUnit(item.id);
-      await createDeliveredLoan({ requesterId: instructor.user.id, itemId: item.id, units: [unit] });
+      await createDeliveredLoan({
+        requesterId: instructor.user.id,
+        itemId: item.id,
+        units: [unit],
+      });
 
       const response = await postReturn(admin.token, {
         returns: [
@@ -834,7 +908,11 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
     it('AC-PRE-03-3 — La tarea pendiente puede marcarse como resuelta', async () => {
       const item = await createItem(category.id);
       const unit = await createUnit(item.id);
-      await createDeliveredLoan({ requesterId: instructor.user.id, itemId: item.id, units: [unit] });
+      await createDeliveredLoan({
+        requesterId: instructor.user.id,
+        itemId: item.id,
+        units: [unit],
+      });
       await postReturn(admin.token, {
         returns: [
           returnPayload(unit.serialNumber, {
@@ -862,7 +940,11 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
     it('AC-PRE-03-4 — El daño no produce ninguna consecuencia sobre el instructor', async () => {
       const item = await createItem(category.id);
       const unit = await createUnit(item.id);
-      await createDeliveredLoan({ requesterId: instructor.user.id, itemId: item.id, units: [unit] });
+      await createDeliveredLoan({
+        requesterId: instructor.user.id,
+        itemId: item.id,
+        units: [unit],
+      });
       await postReturn(admin.token, {
         returns: [
           returnPayload(unit.serialNumber, {
@@ -892,7 +974,11 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
     it('AC-PRE-03-5 — La tarea la resuelve el administrador, con nota opcional y sin reapertura', async () => {
       const item = await createItem(category.id);
       const unit = await createUnit(item.id);
-      await createDeliveredLoan({ requesterId: instructor.user.id, itemId: item.id, units: [unit] });
+      await createDeliveredLoan({
+        requesterId: instructor.user.id,
+        itemId: item.id,
+        units: [unit],
+      });
       await postReturn(admin.token, {
         returns: [
           returnPayload(unit.serialNumber, {
@@ -913,6 +999,30 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
       expect(forbidden.status).toBe(403);
       expect(await countOpenTasks(admin.token)).toBeGreaterThanOrEqual(1);
 
+      // Administrador resuelve sin nota (la nota es opcional).
+      const unitNoNote = await createUnit(item.id);
+      await createDeliveredLoan({
+        requesterId: instructor.user.id,
+        itemId: item.id,
+        units: [unitNoNote],
+      });
+      await postReturn(admin.token, {
+        returns: [
+          returnPayload(unitNoNote.serialNumber, {
+            damageState: 'DANADO',
+            description: 'Pantalla rayada',
+          }),
+        ],
+      });
+      const openForNoNote = await getDamageTasks(admin.token, { status: 'OPEN', limit: 100 });
+      const taskNoNote = openForNoNote.body.data.data.find(
+        (entry) => entry.inventoryUnit.serialNumber === unitNoNote.serialNumber
+      );
+      const resolvedNoNote = await resolveDamageTask(admin.token, taskNoNote.id, {});
+      expect(resolvedNoNote.status).toBe(200);
+      expect(resolvedNoNote.body.data.task.status).toBe('RESOLVED');
+      expect(resolvedNoNote.body.data.task.resolutionNote).toBeNull();
+
       // Administrador resuelve con nota.
       const resolved = await resolveDamageTask(admin.token, task.id, {
         resolutionNote: 'Se mandó a reparar',
@@ -922,12 +1032,21 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
       const resolvedTask = allTasks.body.data.data.find((entry) => entry.id === task.id);
       expect(resolvedTask.resolutionNote).toBe('Se mandó a reparar');
 
-      // Reabrir se rechaza.
+      // La devolución conserva su descripción original tras resolver la tarea.
+      const returnHistory = await getReturns(admin.token, { serialNumber: unit.serialNumber });
+      expect(returnHistory.body.data.data[0].description).toBe('Golpe lateral');
+
+      // Reabrir (a OPEN o volviendo a resolver) se rechaza y no existe endpoint para reabrir.
       const reopen = await request(app)
         .patch(`/api/loans/damage-tasks/${task.id}/resolve`)
         .set('Authorization', admin.token)
-        .send({ resolutionNote: 'Otra vez' });
-      expect(reopen.status).toBeGreaterThanOrEqual(400);
+        .send({ status: 'OPEN' });
+      expect(reopen.status).toBe(409);
+      const reopenDirect = await request(app)
+        .patch(`/api/loans/damage-tasks/${task.id}`)
+        .set('Authorization', admin.token)
+        .send({ status: 'OPEN' });
+      expect(reopenDirect.status).toBe(404);
       const stillResolved = await getDamageTasks(admin.token, { status: 'RESOLVED', limit: 100 });
       expect(stillResolved.body.data.data.find((entry) => entry.id === task.id).status).toBe(
         'RESOLVED'
@@ -958,7 +1077,8 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
       const openTasks = await getDamageTasks(admin.token, { status: 'OPEN', limit: 100 });
       const newTask = openTasks.body.data.data.find(
         (entry) =>
-          entry.inventoryUnit.serialNumber === unit.serialNumber && entry.description === 'Nuevo daño'
+          entry.inventoryUnit.serialNumber === unit.serialNumber &&
+          entry.description === 'Nuevo daño'
       );
       expect(newTask).toBeDefined();
       expect(newTask.id).not.toBe(task.id);
@@ -969,7 +1089,11 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
     it('AC-PRE-03-6 — Un desgaste normal con funcionamiento correcto no genera tarea', async () => {
       const item = await createItem(category.id);
       const unit = await createUnit(item.id);
-      await createDeliveredLoan({ requesterId: instructor.user.id, itemId: item.id, units: [unit] });
+      await createDeliveredLoan({
+        requesterId: instructor.user.id,
+        itemId: item.id,
+        units: [unit],
+      });
       const before = await countOpenTasks(admin.token);
 
       const response = await postReturn(admin.token, {
@@ -994,7 +1118,11 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
     it('AC-PRE-03-7 — Una pieza faltante deja una nota pendiente', async () => {
       const item = await createItem(category.id);
       const unit = await createUnit(item.id);
-      await createDeliveredLoan({ requesterId: instructor.user.id, itemId: item.id, units: [unit] });
+      await createDeliveredLoan({
+        requesterId: instructor.user.id,
+        itemId: item.id,
+        units: [unit],
+      });
       const before = await countOpenTasks(admin.token);
 
       const response = await postReturn(admin.token, {
@@ -1038,7 +1166,11 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
     it('AC-PRE-03-8 — Una unidad que vuelve sin funcionar deja nota pendiente', async () => {
       const item = await createItem(category.id);
       const unit = await createUnit(item.id);
-      await createDeliveredLoan({ requesterId: instructor.user.id, itemId: item.id, units: [unit] });
+      await createDeliveredLoan({
+        requesterId: instructor.user.id,
+        itemId: item.id,
+        units: [unit],
+      });
       const before = await countOpenTasks(admin.token);
 
       const response = await postReturn(admin.token, {
@@ -1052,10 +1184,14 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
       });
       expect(response.status).toBe(200);
       expect(await countOpenTasks(admin.token)).toBe(before + 1);
-      const loans = await getLoans(admin.token);
-      expect(loans.body.data.data.map((row) => row.serialNumber)).not.toContain(
-        unit.serialNumber
+      const openTasks = await getDamageTasks(admin.token, { status: 'OPEN', limit: 100 });
+      const task = openTasks.body.data.data.find(
+        (entry) => entry.inventoryUnit.serialNumber === unit.serialNumber
       );
+      expect(task).toBeDefined();
+      expect(task.description).toBe('No enciende');
+      const loans = await getLoans(admin.token);
+      expect(loans.body.data.data.map((row) => row.serialNumber)).not.toContain(unit.serialNumber);
 
       // Control positivo de funcionamiento correcto: no genera nota.
       const goodItem = await createItem(category.id, { name: 'Funciona bien' });
@@ -1075,8 +1211,13 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
     it('AC-PRE-03-9 — La devolución no se puede rechazar, ni siquiera con daño', async () => {
       const item = await createItem(category.id);
       const unit = await createUnit(item.id);
-      await createDeliveredLoan({ requesterId: instructor.user.id, itemId: item.id, units: [unit] });
+      await createDeliveredLoan({
+        requesterId: instructor.user.id,
+        itemId: item.id,
+        units: [unit],
+      });
       const before = await countReturns();
+      const beforeTasks = await countOpenTasks(admin.token);
 
       const response = await postReturn(admin.token, {
         returns: [
@@ -1090,10 +1231,14 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
       expect(response.status).toBe(200);
       expect(await countReturns()).toBe(before + 1);
       const loans = await getLoans(admin.token);
-      expect(loans.body.data.data.map((row) => row.serialNumber)).not.toContain(
-        unit.serialNumber
+      expect(loans.body.data.data.map((row) => row.serialNumber)).not.toContain(unit.serialNumber);
+      expect(await countOpenTasks(admin.token)).toBe(beforeTasks + 1);
+      const openTasks = await getDamageTasks(admin.token, { status: 'OPEN', limit: 100 });
+      const createdTask = openTasks.body.data.data.find(
+        (entry) => entry.inventoryUnit.serialNumber === unit.serialNumber
       );
-      expect(await countOpenTasks(admin.token)).toBeGreaterThanOrEqual(1);
+      expect(createdTask).toBeDefined();
+      expect(createdTask.description).toBe('Destrozado');
 
       // No existe acción de rechazo de devolución.
       const reject = await request(app)
@@ -1135,7 +1280,11 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
 
     it('AC-PRE-04-2 — Cuando se devuelve parte, la solicitud queda PARTIALLY_RETURNED', async () => {
       const item = await createItem(category.id);
-      const units = [await createUnit(item.id), await createUnit(item.id), await createUnit(item.id)];
+      const units = [
+        await createUnit(item.id),
+        await createUnit(item.id),
+        await createUnit(item.id),
+      ];
       const { request: requestRow } = await createDeliveredLoan({
         requesterId: instructor.user.id,
         itemId: item.id,
@@ -1195,7 +1344,11 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
 
     it('AC-PRE-04-4 — La devolución de lo que falta no reescribe ni duplica lo ya devuelto', async () => {
       const item = await createItem(category.id);
-      const units = [await createUnit(item.id), await createUnit(item.id), await createUnit(item.id)];
+      const units = [
+        await createUnit(item.id),
+        await createUnit(item.id),
+        await createUnit(item.id),
+      ];
       const { request: requestRow } = await createDeliveredLoan({
         requesterId: instructor.user.id,
         itemId: item.id,
@@ -1238,7 +1391,11 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
 
     it('AC-PRE-04-5 — La devolución de lo que falta lleva PARTIALLY_RETURNED a COMPLETED', async () => {
       const item = await createItem(category.id);
-      const units = [await createUnit(item.id), await createUnit(item.id), await createUnit(item.id)];
+      const units = [
+        await createUnit(item.id),
+        await createUnit(item.id),
+        await createUnit(item.id),
+      ];
       const { request: requestRow } = await createDeliveredLoan({
         requesterId: instructor.user.id,
         itemId: item.id,
@@ -1285,9 +1442,7 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
       expect(response.body.data.lost.lostBy.id).toBe(admin.user.id);
 
       // La pérdida no se puede deshacer: no existe endpoint de reversión.
-      const undo = await request(app)
-        .delete('/api/loans/loss')
-        .set('Authorization', admin.token);
+      const undo = await request(app).delete('/api/loans/loss').set('Authorization', admin.token);
       expect(undo.status).toBe(404);
     });
 
@@ -1337,6 +1492,17 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
       const serials = active.body.data.data.map((row) => row.serialNumber);
       expect(serials).not.toContain(senaUnit.serialNumber);
       expect(serials).not.toContain(donatedUnit.serialNumber);
+
+      // Ninguna de las dos unidades perdidas queda disponible en el catálogo.
+      const catalog = await request(app)
+        .get('/api/catalog')
+        .query({ from: dateOffset(10), to: dateOffset(12) })
+        .set('Authorization', admin.token);
+      expect(catalog.status).toBe(200);
+      const senaRow = catalog.body.data.data.find((entry) => entry.id === senaItem.id);
+      const donatedRow = catalog.body.data.data.find((entry) => entry.id === donatedItem.id);
+      expect(senaRow.availableQty).toBe(0);
+      expect(donatedRow.availableQty).toBe(0);
     });
 
     it('AC-PRE-05-3 — La unidad perdida deja de bloquear disponibilidad', async () => {
@@ -1388,7 +1554,11 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
     it('AC-PRE-05-5 — La solicitud se resuelve con las unidades restantes', async () => {
       // Escenario A: pérdida + devolución de las dos restantes → COMPLETED.
       const item = await createItem(category.id);
-      const units = [await createUnit(item.id), await createUnit(item.id), await createUnit(item.id)];
+      const units = [
+        await createUnit(item.id),
+        await createUnit(item.id),
+        await createUnit(item.id),
+      ];
       const { request: requestA } = await createDeliveredLoan({
         requesterId: instructor.user.id,
         itemId: item.id,
@@ -1405,7 +1575,11 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
 
       // Escenario B: pérdida + devolución de una sola → PARTIALLY_RETURNED.
       const itemB = await createItem(category.id, { name: 'Escenario B' });
-      const unitsB = [await createUnit(itemB.id), await createUnit(itemB.id), await createUnit(itemB.id)];
+      const unitsB = [
+        await createUnit(itemB.id),
+        await createUnit(itemB.id),
+        await createUnit(itemB.id),
+      ];
       const { request: requestB } = await createDeliveredLoan({
         requesterId: instructor.user.id,
         itemId: itemB.id,
@@ -1419,7 +1593,11 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
 
       // Escenario C: PARTIALLY_RETURNED, 2 devueltas y la última se declara perdida → COMPLETED.
       const itemC = await createItem(category.id, { name: 'Escenario C' });
-      const unitsC = [await createUnit(itemC.id), await createUnit(itemC.id), await createUnit(itemC.id)];
+      const unitsC = [
+        await createUnit(itemC.id),
+        await createUnit(itemC.id),
+        await createUnit(itemC.id),
+      ];
       const { request: requestC } = await createDeliveredLoan({
         requesterId: instructor.user.id,
         itemId: itemC.id,
@@ -1441,6 +1619,34 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
       const pending = await getPending(admin.token, requestC.id);
       expect(pending.body.data.data).toHaveLength(0);
     });
+
+    it('declara pérdida sobre una unidad que tuvo un préstamo histórico devuelto', async () => {
+      const item = await createItem(category.id, { name: 'Pérdida con historial' });
+      const unit = await createUnit(item.id);
+
+      await createDeliveredLoan({
+        requesterId: instructor.user.id,
+        itemId: item.id,
+        units: [unit],
+      });
+      const firstReturn = await postReturn(admin.token, {
+        returns: [returnPayload(unit.serialNumber)],
+      });
+      expect(firstReturn.status).toBe(200);
+
+      await createDeliveredLoan({
+        requesterId: instructor.user.id,
+        itemId: item.id,
+        units: [unit],
+      });
+      const lossResponse = await postLoss(admin.token, {
+        serialNumber: unit.serialNumber,
+        reason: 'Extravío en segundo préstamo',
+      });
+      expect(lossResponse.status).toBe(200);
+      const stored = await prismaTest.inventoryUnit.findUnique({ where: { id: unit.id } });
+      expect(stored.declaredLost).toBe(true);
+    });
   });
 
   // ---------------------------------------------------------------------------------
@@ -1450,7 +1656,11 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
     it('AC-PRE-06-1 — La consulta lista devoluciones con unidad, instructor, fecha y condición', async () => {
       const item = await createItem(category.id);
       const unit = await createUnit(item.id);
-      await createDeliveredLoan({ requesterId: instructor.user.id, itemId: item.id, units: [unit] });
+      await createDeliveredLoan({
+        requesterId: instructor.user.id,
+        itemId: item.id,
+        units: [unit],
+      });
       await postReturn(admin.token, {
         returns: [
           returnPayload(unit.serialNumber, {
@@ -1476,8 +1686,38 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
       const itemB = await createItem(category.id, { name: 'Elemento B' });
       const unitA = await createUnit(itemA.id);
       const unitB = await createUnit(itemB.id);
-      await createDeliveredLoan({ requesterId: instructor.user.id, itemId: itemA.id, units: [unitA] });
-      await createDeliveredLoan({ requesterId: instructor.user.id, itemId: itemB.id, units: [unitB] });
+      const loanA = await createDeliveredLoan({
+        requesterId: instructor.user.id,
+        itemId: itemA.id,
+        units: [unitA],
+      });
+      const loanB = await createDeliveredLoan({
+        requesterId: instructor.user.id,
+        itemId: itemB.id,
+        units: [unitB],
+      });
+      // Modelar explícitamente ambos movimientos LOAN en BD; /api/loans/returns expone solo
+      // eventos RETURN, de modo que movementType=LOAN excluye las devoluciones.
+      await prismaTest.movement.createMany({
+        data: [
+          {
+            type: 'LOAN',
+            itemId: itemA.id,
+            inventoryUnitId: unitA.id,
+            quantity: 1,
+            responsibleId: admin.user.id,
+            requestId: loanA.request.id,
+          },
+          {
+            type: 'LOAN',
+            itemId: itemB.id,
+            inventoryUnitId: unitB.id,
+            quantity: 1,
+            responsibleId: admin.user.id,
+            requestId: loanB.request.id,
+          },
+        ],
+      });
       await postReturn(admin.token, { returns: [returnPayload(unitA.serialNumber)] });
       await postReturn(admin.token, { returns: [returnPayload(unitB.serialNumber)] });
 
