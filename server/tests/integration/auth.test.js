@@ -122,6 +122,16 @@ describe('Auth endpoints', () => {
     });
 
     it('AC-AUTH-02-1 — el token puede venir en la cookie sin cuerpo', async () => {
+      await prismaTest.user.updateMany({
+        where: { email: 'admin@sena.edu.co' },
+        data: {
+          shift: 'MORNING',
+          phone: '3001112233',
+          document: '1010101010',
+          imageUrl: 'https://example.com/avatar.png',
+        },
+      });
+
       const login = await request(app).post('/api/auth/login').send({
         email: 'admin@sena.edu.co',
         password: 'AdminSENA2024',
@@ -133,6 +143,14 @@ describe('Auth endpoints', () => {
 
       expect(response.status).toBe(200);
       expect(response.body.data.accessToken).toBeDefined();
+      expect(Object.keys(response.body.data.user).sort()).toEqual(
+        Object.keys(login.body.data.user).sort()
+      );
+      expect(response.body.data.user.shift).toBe('MORNING');
+      expect(response.body.data.user.phone).toBe('3001112233');
+      expect(response.body.data.user.document).toBe('1010101010');
+      expect(response.body.data.user.imageUrl).toBe('https://example.com/avatar.png');
+      expect(response.body.data.user.lastLoginAt).toBeDefined();
     });
   });
 
@@ -257,6 +275,37 @@ describe('Auth endpoints', () => {
         .set('Authorization', `Bearer ${accessToken}`);
 
       expect(perfil.status).toBe(401);
+    });
+
+    it('AC-AUTH-03-2 — un refresh token de una sesión ya cerrada no invalida una sesión nueva al hacer logout', async () => {
+      const primeraSesion = await request(app).post('/api/auth/login').send({
+        email: 'admin@sena.edu.co',
+        password: 'AdminSENA2024',
+      });
+      const cookieVieja = primeraSesion.headers['set-cookie'][0].split(';')[0];
+
+      await request(app).post('/api/auth/logout').set('Cookie', cookieVieja);
+
+      const nuevaSesion = await request(app).post('/api/auth/login').send({
+        email: 'admin@sena.edu.co',
+        password: 'AdminSENA2024',
+      });
+      const nuevoAccessToken = nuevaSesion.body.data.accessToken;
+      const nuevaCookie = nuevaSesion.headers['set-cookie'][0].split(';')[0];
+
+      const replayLogout = await request(app).post('/api/auth/logout').set('Cookie', cookieVieja);
+      expect(replayLogout.status).toBe(200);
+
+      const perfil = await request(app)
+        .get('/api/auth/me')
+        .set('Authorization', `Bearer ${nuevoAccessToken}`);
+      expect(perfil.status).toBe(200);
+
+      const refreshNuevo = await request(app)
+        .post('/api/auth/refresh')
+        .set('Cookie', nuevaCookie)
+        .send();
+      expect(refreshNuevo.status).toBe(200);
     });
   });
 });
