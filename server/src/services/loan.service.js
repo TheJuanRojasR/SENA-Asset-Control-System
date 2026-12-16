@@ -20,9 +20,7 @@ const reportsMissingPiece = (description) =>
   /(falta|faltante|sin pieza|piezas? falt)/i.test(description || '');
 
 const needsDamageTask = ({ functioning, damageState, description }) =>
-  functioning !== 'FUNCIONA' ||
-  damageState === 'DANADO' ||
-  reportsMissingPiece(description);
+  functioning !== 'FUNCIONA' || damageState === 'DANADO' || reportsMissingPiece(description);
 
 const todayUtc = () => {
   const now = new Date();
@@ -112,7 +110,7 @@ async function recalculateRequestStatus(requestId, { tx } = {}) {
 }
 
 export const loanService = {
-  async listLoans(user, filters = {}, pagination = {}) {
+  async listLoans(user, pagination = {}) {
     const requesterId = user.role === 'ADMIN' ? undefined : user.userId;
     const result = await loanRepository.findActive({ requesterId }, pagination);
     return {
@@ -127,7 +125,11 @@ export const loanService = {
    */
   async returnUnits(adminId, { requestId, returns }) {
     if (!Array.isArray(returns) || returns.length === 0) {
-      throw new AppError('Debe indicar al menos una unidad', HTTP_STATUS.BAD_REQUEST, 'EMPTY_UNITS');
+      throw new AppError(
+        'Debe indicar al menos una unidad',
+        HTTP_STATUS.BAD_REQUEST,
+        'EMPTY_UNITS'
+      );
     }
 
     const serials = returns.map((entry) => entry.serialNumber);
@@ -161,7 +163,6 @@ export const loanService = {
           activeBySerial.set(serial, assignment);
         }
       }
-
       for (const entry of returns) {
         if (!allBySerial.has(entry.serialNumber)) {
           throw new AppError(
@@ -274,7 +275,9 @@ export const loanService = {
       }
 
       for (const requestItemId of affectedRequestItemIds) {
-        const returnedCount = await loanRepository.countReturnedByRequestItem(requestItemId, { tx });
+        const returnedCount = await loanRepository.countReturnedByRequestItem(requestItemId, {
+          tx,
+        });
         await loanRepository.updateRequestItemReturnedQty(requestItemId, returnedCount, { tx });
       }
 
@@ -306,8 +309,7 @@ export const loanService = {
             name: task.inventoryUnit.item.name,
           },
         },
-        requester:
-          task.requestItemUnit?.requestItem?.request?.requester ?? null,
+        requester: task.requestItemUnit?.requestItem?.request?.requester ?? null,
         createdBy: task.createdBy,
         resolvedBy: task.resolvedBy,
       })),
@@ -333,7 +335,9 @@ export const loanService = {
       resolvedById: adminId,
       resolutionNote,
     });
-    return { task: { id: resolved.id, status: resolved.status, resolutionNote: resolved.resolutionNote } };
+    return {
+      task: { id: resolved.id, status: resolved.status, resolutionNote: resolved.resolutionNote },
+    };
   },
 
   // ---- US-PRE-05: pérdida declarada ----
@@ -344,7 +348,9 @@ export const loanService = {
    */
   async declareLoss(adminId, { serialNumber, reason, requestId }) {
     return prisma.$transaction(async (tx) => {
-      const [assignment] = await loanRepository.findBySerials([serialNumber], { tx });
+      const assignments = await loanRepository.findBySerials([serialNumber], { tx });
+      const assignment =
+        assignments.find((entry) => !entry.returnedAt && !entry.lostAt) || assignments[0];
       if (!assignment) {
         throw new AppError('Unidad no encontrada', HTTP_STATUS.NOT_FOUND, 'UNITS_NOT_FOUND');
       }
@@ -437,7 +443,10 @@ export const loanService = {
   async listReturns(filters, pagination) {
     // RN-MOV-02: el filtro por tipo de movimiento deja solo las devoluciones (RETURN).
     if (filters.movementType && filters.movementType !== 'RETURN') {
-      return { data: [], meta: { page: pagination.page, limit: pagination.limit, total: 0, totalPages: 0 } };
+      return {
+        data: [],
+        meta: { page: pagination.page, limit: pagination.limit, total: 0, totalPages: 0 },
+      };
     }
     const result = await loanRepository.findReturns(filters, pagination);
     return { data: result.data.map(mapReturn), meta: result.meta };
