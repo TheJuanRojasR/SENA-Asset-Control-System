@@ -1,6 +1,8 @@
 import { z } from 'zod';
 
-const dateOnly = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'La fecha debe tener el formato YYYY-MM-DD');
+const dateOnly = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'La fecha debe tener el formato YYYY-MM-DD');
 
 /**
  * RN-MOV-02: filtros por unidad, elemento, tipo y rango de fechas (cerrado en los dos
@@ -20,7 +22,6 @@ export const listMovementsQuerySchema = z.object({
       'RETURN',
       'DISPOSAL',
       'ADJUSTMENT',
-      'RESTOCK',
     ])
     .optional(),
   from: dateOnly.optional(),
