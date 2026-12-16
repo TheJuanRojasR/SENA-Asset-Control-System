@@ -52,21 +52,16 @@ describe('Módulo 10 — Categorías del catálogo', () => {
       expect(response.status).toBe(201);
       expect(response.body.data.category.name).toBe('Herramientas de taller');
 
-      const listResponse = await request(app)
-        .get('/api/categories')
-        .set('Authorization', token);
+      const listResponse = await request(app).get('/api/categories').set('Authorization', token);
       const names = listResponse.body.data.data.map((category) => category.name);
       expect(names).toContain('Herramientas de taller');
 
       // Elegible: un elemento nuevo puede clasificarse con esa categoría (US-ITE-01).
-      const itemResponse = await request(app)
-        .post('/api/items')
-        .set('Authorization', token)
-        .send({
-          code: 'TAL-001',
-          name: 'Taladro',
-          categoryId: response.body.data.category.id,
-        });
+      const itemResponse = await request(app).post('/api/items').set('Authorization', token).send({
+        code: 'TAL-001',
+        name: 'Taladro',
+        categoryId: response.body.data.category.id,
+      });
       expect(itemResponse.status).toBe(201);
       expect(itemResponse.body.data.item.categoryId).toBe(response.body.data.category.id);
     });
@@ -112,27 +107,37 @@ describe('Módulo 10 — Categorías del catálogo', () => {
       const { token } = await createAdminToken();
       const { token: instructorToken } = await createInstructorToken();
       await prismaTest.category.createMany({
-        data: [
-          { name: 'Herramientas de taller' },
-          { name: 'Equipos de cómputo' },
-        ],
+        data: [{ name: 'Herramientas de taller' }, { name: 'Equipos de cómputo' }],
       });
 
       for (const authToken of [token, instructorToken]) {
-        const response = await request(app)
-          .get('/api/categories')
-          .set('Authorization', authToken);
+        const response = await request(app).get('/api/categories').set('Authorization', authToken);
 
         expect(response.status).toBe(200);
         const names = response.body.data.data.map((category) => category.name).sort();
         expect(names).toEqual(['Equipos de cómputo', 'Herramientas de taller']);
       }
 
-      // Catálogo vacío: la consulta responde lista vacía con total 0, no error.
-      await prismaTest.category.deleteMany();
-      const emptyResponse = await request(app)
+      // Elegible: una categoría devuelta por el listado permite clasificar un elemento nuevo.
+      const listForSelection = await request(app)
         .get('/api/categories')
         .set('Authorization', token);
+      const selectedCategory = listForSelection.body.data.data.find(
+        (category) => category.name === 'Herramientas de taller'
+      );
+      expect(selectedCategory).toBeDefined();
+      const itemResponse = await request(app).post('/api/items').set('Authorization', token).send({
+        code: 'CAT-SEL-001',
+        name: 'Martillo',
+        categoryId: selectedCategory.id,
+      });
+      expect(itemResponse.status).toBe(201);
+      expect(itemResponse.body.data.item.categoryId).toBe(selectedCategory.id);
+
+      // Catálogo vacío: la consulta responde lista vacía con total 0, no error.
+      await prismaTest.item.deleteMany();
+      await prismaTest.category.deleteMany();
+      const emptyResponse = await request(app).get('/api/categories').set('Authorization', token);
       expect(emptyResponse.status).toBe(200);
       expect(emptyResponse.body.data.data).toHaveLength(0);
       expect(emptyResponse.body.data.meta.total).toBe(0);
@@ -156,6 +161,12 @@ describe('Módulo 10 — Categorías del catálogo', () => {
       expect(response.status).toBe(200);
       expect(response.body.data.category.name).toBe('Herramientas de taller');
 
+      const listResponse = await request(app).get('/api/categories').set('Authorization', token);
+      expect(listResponse.status).toBe(200);
+      const catalogNames = listResponse.body.data.data.map((row) => row.name);
+      expect(catalogNames).toContain('Herramientas de taller');
+      expect(catalogNames).not.toContain('Herramientas');
+
       const itemsAfter = await prismaTest.item.findMany({
         where: { id: { in: [firstItem.id, secondItem.id] } },
       });
@@ -177,26 +188,43 @@ describe('Módulo 10 — Categorías del catálogo', () => {
 
     it('AC-CATEG-02-3 — El instructor consulta las categorías y no las modifica', async () => {
       const { token } = await createInstructorToken();
-      const category = await prismaTest.category.create({ data: { name: 'Herramientas' } });
+      const tools = await prismaTest.category.create({ data: { name: 'Herramientas' } });
+      const computers = await prismaTest.category.create({ data: { name: 'Equipos de cómputo' } });
+      const drill = await prismaTest.item.create({
+        data: { code: 'TAL-001', name: 'Taladro', categoryId: tools.id },
+      });
+      const laptop = await prismaTest.item.create({
+        data: { code: 'POR-001', name: 'Portátil', categoryId: computers.id },
+      });
 
-      const readResponse = await request(app)
-        .get('/api/categories')
-        .set('Authorization', token);
+      const readResponse = await request(app).get('/api/categories').set('Authorization', token);
       expect(readResponse.status).toBe(200);
-      expect(readResponse.body.data.data).toHaveLength(1);
+      expect(readResponse.body.data.data).toHaveLength(2);
+
+      const toolsFilter = await request(app)
+        .get(`/api/items?categoryId=${tools.id}`)
+        .set('Authorization', token);
+      expect(toolsFilter.status).toBe(200);
+      expect(toolsFilter.body.data.data.map((item) => item.id)).toEqual([drill.id]);
+
+      const computersFilter = await request(app)
+        .get(`/api/items?categoryId=${computers.id}`)
+        .set('Authorization', token);
+      expect(computersFilter.status).toBe(200);
+      expect(computersFilter.body.data.data.map((item) => item.id)).toEqual([laptop.id]);
 
       const renameResponse = await request(app)
-        .put(`/api/categories/${category.id}`)
+        .put(`/api/categories/${tools.id}`)
         .set('Authorization', token)
         .send({ name: 'Otra cosa' });
       expect(renameResponse.status).toBe(403);
 
       const deleteResponse = await request(app)
-        .delete(`/api/categories/${category.id}`)
+        .delete(`/api/categories/${tools.id}`)
         .set('Authorization', token);
       expect(deleteResponse.status).toBe(403);
 
-      const stored = await prismaTest.category.findUnique({ where: { id: category.id } });
+      const stored = await prismaTest.category.findUnique({ where: { id: tools.id } });
       expect(stored.name).toBe('Herramientas');
       expect(stored.isDeleted).toBe(false);
     });
@@ -207,6 +235,12 @@ describe('Módulo 10 — Categorías del catálogo', () => {
         data: { name: 'Herramientas de taller' },
       });
       const second = await prismaTest.category.create({ data: { name: 'Equipos de cómputo' } });
+      const firstItemA = await prismaTest.item.create({
+        data: { code: 'TAL-001', name: 'Taladro', categoryId: first.id },
+      });
+      const firstItemB = await prismaTest.item.create({
+        data: { code: 'LLA-001', name: 'Llave', categoryId: first.id },
+      });
 
       const response = await request(app)
         .put(`/api/categories/${second.id}`)
@@ -214,10 +248,17 @@ describe('Módulo 10 — Categorías del catálogo', () => {
         .send({ name: 'Herramientas de taller' });
 
       expect(response.status).toBe(409);
+      expect(await countCategories()).toBe(2);
       const firstAfter = await prismaTest.category.findUnique({ where: { id: first.id } });
       const secondAfter = await prismaTest.category.findUnique({ where: { id: second.id } });
       expect(firstAfter.name).toBe('Herramientas de taller');
       expect(secondAfter.name).toBe('Equipos de cómputo');
+
+      const firstItemsAfter = await prismaTest.item.findMany({
+        where: { id: { in: [firstItemA.id, firstItemB.id] } },
+      });
+      expect(firstItemsAfter).toHaveLength(2);
+      firstItemsAfter.forEach((item) => expect(item.categoryId).toBe(first.id));
     });
 
     it('AC-CATEG-02-5 — El listado de categorías es paginado y devuelve el total', async () => {
@@ -265,9 +306,7 @@ describe('Módulo 10 — Categorías del catálogo', () => {
       expect(response.status).toBe(200);
 
       // La baja puede ser física o lógica; el efecto exigido es que no se pueda listar.
-      const listResponse = await request(app)
-        .get('/api/categories')
-        .set('Authorization', token);
+      const listResponse = await request(app).get('/api/categories').set('Authorization', token);
       const names = listResponse.body.data.data.map((row) => row.name);
       expect(names).not.toContain('Herramientas');
       expect(names).toContain('Equipos de cómputo');
@@ -275,13 +314,31 @@ describe('Módulo 10 — Categorías del catálogo', () => {
       const otherAfter = await prismaTest.category.findUnique({ where: { id: other.id } });
       expect(otherAfter).not.toBeNull();
       expect(otherAfter.isDeleted).toBe(false);
+
+      // No se puede elegir ni clasificar un elemento nuevo con la categoría eliminada.
+      const classifyDeletedResponse = await request(app)
+        .post('/api/items')
+        .set('Authorization', token)
+        .send({
+          code: 'CAT-DEL-001',
+          name: 'Destornillador',
+          categoryId: category.id,
+        });
+      expect(classifyDeletedResponse.status).toBe(404);
+      expect(classifyDeletedResponse.body.success).toBe(false);
     });
 
     it('AC-CATEG-03-2 — Se rechaza eliminar una categoría con elementos y ningún elemento cambia de categoría', async () => {
       const { token } = await createAdminToken();
       const category = await prismaTest.category.create({ data: { name: 'Herramientas' } });
-      const item = await prismaTest.item.create({
+      const itemA = await prismaTest.item.create({
         data: { code: 'TAL-001', name: 'Taladro', categoryId: category.id },
+      });
+      const itemB = await prismaTest.item.create({
+        data: { code: 'LLA-001', name: 'Llave', categoryId: category.id },
+      });
+      const itemC = await prismaTest.item.create({
+        data: { code: 'MAR-001', name: 'Martillo', categoryId: category.id },
       });
 
       const response = await request(app)
@@ -297,8 +354,11 @@ describe('Módulo 10 — Categorías del catálogo', () => {
       expect(categoryAfter).not.toBeNull();
       expect(categoryAfter.isDeleted).toBe(false);
 
-      const itemAfter = await prismaTest.item.findUnique({ where: { id: item.id } });
-      expect(itemAfter.categoryId).toBe(category.id);
+      const itemsAfter = await prismaTest.item.findMany({
+        where: { id: { in: [itemA.id, itemB.id, itemC.id] } },
+      });
+      expect(itemsAfter).toHaveLength(3);
+      itemsAfter.forEach((item) => expect(item.categoryId).toBe(category.id));
     });
   });
 });
