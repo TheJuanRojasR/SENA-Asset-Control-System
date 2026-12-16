@@ -4,11 +4,7 @@ import itemRoutes from '../../src/routes/item.routes.js';
 import inventoryRoutes from '../../src/routes/inventory.routes.js';
 import { errorHandler } from '../../src/middlewares/errorHandler.js';
 import { prismaTest, resetDatabase } from '../helpers/prisma.js';
-import {
-  createAdminUser,
-  createInstructorUser,
-  generateAccessToken,
-} from '../helpers/auth.js';
+import { createAdminUser, createInstructorUser, generateAccessToken } from '../helpers/auth.js';
 
 /**
  * Tests de verificación del Módulo 04 — Ítems y componentes.
@@ -93,9 +89,7 @@ describe('Módulo 04 — Ítems (US-ITE-01 y US-ITE-02)', () => {
       expect(response.body.data.item.code).toBe('TAL-001');
       expect(response.body.data.item.stock).toBe(0);
 
-      const listResponse = await request(app)
-        .get('/api/items')
-        .set('Authorization', token);
+      const listResponse = await request(app).get('/api/items').set('Authorization', token);
       const stored = listResponse.body.data.data.find((item) => item.code === 'TAL-001');
       expect(stored).toBeDefined();
       expect(stored.stock).toBe(0);
@@ -127,8 +121,9 @@ describe('Módulo 04 — Ítems (US-ITE-01 y US-ITE-02)', () => {
 
       expect(response.status).toBe(201);
       expect(response.body.data.item.inventoryUnits).toHaveLength(0);
-      expect(await prismaTest.inventoryUnit.count({ where: { itemId: response.body.data.item.id } }))
-        .toBe(0);
+      expect(
+        await prismaTest.inventoryUnit.count({ where: { itemId: response.body.data.item.id } })
+      ).toBe(0);
     });
 
     it('AC-ITE-01-4 — El instructor no puede registrar elementos (403 sin efectos)', async () => {
@@ -249,43 +244,53 @@ describe('Módulo 04 — Ítems (US-ITE-01 y US-ITE-02)', () => {
     it('AC-ITE-02-5 — Cada consumible declara su propio umbral y sin umbral no alerta', async () => {
       const { token } = await createAdminToken();
       const category = await createCategory();
-      await prismaTest.item.createMany({
-        data: [
-          // Umbral 5 con 3 disponibles: alerta.
-          {
+
+      // Umbral 5 con 3 disponibles: alerta.
+      const alertCreated = await request(app)
+        .post('/api/items')
+        .set('Authorization', token)
+        .send(
+          consumablePayload(category.id, {
             code: 'CON-ALERTA',
             name: 'Limpiador',
-            categoryId: category.id,
-            isConsumable: true,
-            ownership: 'DONATED',
             unit: 'FRASCO',
-            stock: 3,
+            initialQty: 3,
             minStock: 5,
-          },
-          // Umbral 10 con 20 disponibles: no alerta.
-          {
+          })
+        );
+      expect(alertCreated.status).toBe(201);
+      expect(alertCreated.body.data.item.minStock).toBe(5);
+
+      // Umbral 10 con 20 disponibles: no alerta.
+      const okCreated = await request(app)
+        .post('/api/items')
+        .set('Authorization', token)
+        .send(
+          consumablePayload(category.id, {
             code: 'CON-OK',
             name: 'Cinta',
-            categoryId: category.id,
-            isConsumable: true,
-            ownership: 'DONATED',
             unit: 'ROLLO',
-            stock: 20,
+            initialQty: 20,
             minStock: 10,
-          },
-          // Sin umbral y con stock 0: no alerta ni recibe valor por defecto.
-          {
+          })
+        );
+      expect(okCreated.status).toBe(201);
+      expect(okCreated.body.data.item.minStock).toBe(10);
+
+      // Sin umbral y con stock 0: no alerta ni recibe valor por defecto.
+      const noThresholdCreated = await request(app)
+        .post('/api/items')
+        .set('Authorization', token)
+        .send(
+          consumablePayload(category.id, {
             code: 'CON-SIN-UMBRAL',
             name: 'Estaño',
-            categoryId: category.id,
-            isConsumable: true,
-            ownership: 'DONATED',
             unit: 'METRO',
-            stock: 0,
-            minStock: null,
-          },
-        ],
-      });
+            initialQty: 0,
+          })
+        );
+      expect(noThresholdCreated.status).toBe(201);
+      expect(noThresholdCreated.body.data.item.minStock).toBeNull();
 
       const response = await request(app)
         .get('/api/inventory/low-stock')
@@ -300,6 +305,36 @@ describe('Módulo 04 — Ítems (US-ITE-01 y US-ITE-02)', () => {
       const alertItem = response.body.data.data.find((item) => item.code === 'CON-ALERTA');
       expect(alertItem.availableStock).toBe(3);
       expect(alertItem.minStock).toBe(5);
+    });
+
+    it('sanea PUT /api/items/:id e impide cambiar isConsumable, ownership, stock o isActive', async () => {
+      const { token } = await createAdminToken();
+      const category = await createCategory();
+      const created = await request(app)
+        .post('/api/items')
+        .set('Authorization', token)
+        .send(serializablePayload(category.id));
+      expect(created.status).toBe(201);
+      const itemId = created.body.data.item.id;
+
+      const updated = await request(app)
+        .put(`/api/items/${itemId}`)
+        .set('Authorization', token)
+        .send({
+          name: 'Taladro Renovado',
+          isConsumable: true,
+          ownership: 'DONATED',
+          stock: 99,
+          isActive: false,
+        });
+      expect(updated.status).toBe(200);
+
+      const stored = await prismaTest.item.findUnique({ where: { id: itemId } });
+      expect(stored.name).toBe('Taladro Renovado');
+      expect(stored.isConsumable).toBe(false);
+      expect(stored.ownership).toBe('SENA');
+      expect(stored.stock).toBe(0);
+      expect(stored.isActive).toBe(true);
     });
   });
 });
