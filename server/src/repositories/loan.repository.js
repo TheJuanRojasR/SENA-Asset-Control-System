@@ -28,6 +28,61 @@ const assignmentInclude = {
 
 export const loanRepository = {
   /**
+   * Métodos legacy conservados temporalmente en #107 hasta que #108 migre
+   * `loan.service` y `loan.controller` a `findActive`/`findBySerials`/`registerReturn`.
+   */
+  async findMany({ status, requesterId } = {}, { page = 1, limit = 20 } = {}) {
+    const where = {};
+
+    if (status === 'LOANED') {
+      where.loanedAt = { not: null };
+      where.returnedAt = null;
+    } else if (status === 'RETURNED') {
+      where.returnedAt = { not: null };
+    } else {
+      where.loanedAt = { not: null };
+    }
+
+    if (requesterId) {
+      where.requestItem = { request: { requesterId } };
+    }
+
+    const [data, total] = await Promise.all([
+      prisma.requestItemUnit.findMany({
+        where,
+        include: assignmentInclude,
+        skip: (page - 1) * limit,
+        take: limit,
+        orderBy: { loanedAt: 'desc' },
+      }),
+      prisma.requestItemUnit.count({ where }),
+    ]);
+
+    return { data, meta: { page, limit, total, totalPages: Math.ceil(total / limit) } };
+  },
+
+  async findByIds(ids, { tx } = {}) {
+    return (tx || prisma).requestItemUnit.findMany({
+      where: { id: { in: ids } },
+      include: {
+        inventoryUnit: true,
+        requestItem: true,
+      },
+    });
+  },
+
+  async returnUnit(id, { returnedById, physicalStateReturned }, { tx } = {}) {
+    return (tx || prisma).requestItemUnit.update({
+      where: { id },
+      data: {
+        returnedAt: new Date(),
+        returnedById,
+        physicalStateReturned,
+      },
+    });
+  },
+
+  /**
    * Préstamos activos: unidades entregadas, no devueltas y no declaradas perdidas.
    * El instructor solo ve las suyas (RN-PRE-17).
    */
@@ -67,7 +122,13 @@ export const loanRepository = {
 
   async registerReturn(
     id,
-    { returnedById, physicalStateReturned, returnFunctioning, returnDamageState, returnDescription },
+    {
+      returnedById,
+      physicalStateReturned,
+      returnFunctioning,
+      returnDamageState,
+      returnDescription,
+    },
     { tx } = {}
   ) {
     return (tx || prisma).requestItemUnit.update({
