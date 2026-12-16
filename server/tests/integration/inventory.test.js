@@ -3,6 +3,7 @@ import express from 'express';
 import bcrypt from 'bcryptjs';
 import inventoryRoutes from '../../src/routes/inventory.routes.js';
 import requestRoutes from '../../src/routes/request.routes.js';
+import catalogRoutes from '../../src/routes/catalog.routes.js';
 import { errorHandler } from '../../src/middlewares/errorHandler.js';
 import { generateTokens } from '../../src/utils/jwt.js';
 import { prismaTest, resetDatabase } from '../helpers/prisma.js';
@@ -12,6 +13,7 @@ function buildApp() {
   app.use(express.json());
   app.use('/api/inventory', inventoryRoutes);
   app.use('/api/requests', requestRoutes);
+  app.use('/api/catalog', catalogRoutes);
   app.use(errorHandler);
   return app;
 }
@@ -323,7 +325,8 @@ describe('Inventory endpoints', () => {
 
       const response = await request(app)
         .delete(`/api/inventory/${unit.id}`)
-        .set('Authorization', authHeader(admin));
+        .set('Authorization', authHeader(admin))
+        .send({ reason: 'Daño irreparable' });
 
       expect(response.status).toBe(200);
       expect(response.body.data.unit.status).toBe('DISPOSED');
@@ -410,10 +413,33 @@ describe('Inventory endpoints', () => {
 
       const response = await request(app)
         .delete(`/api/inventory/${unit.id}`)
-        .set('Authorization', authHeader(admin));
+        .set('Authorization', authHeader(admin))
+        .send({ reason: 'Daño irreparable' });
 
       expect(response.status).toBe(409);
       expect(response.body.success).toBe(false);
+    });
+
+    it('debe rechazar dar de baja una unidad sin motivo (RN-INV-17)', async () => {
+      const unit = await prismaTest.inventoryUnit.create({
+        data: {
+          itemId: item.id,
+          serialNumber: 'LAPTOP-001-099',
+          status: 'AVAILABLE',
+          physicalState: 'GOOD',
+        },
+      });
+
+      const response = await request(app)
+        .delete(`/api/inventory/${unit.id}`)
+        .set('Authorization', authHeader(admin))
+        .send({});
+
+      expect(response.status).toBe(400);
+      expect(response.body.success).toBe(false);
+
+      const stored = await prismaTest.inventoryUnit.findUnique({ where: { id: unit.id } });
+      expect(stored.status).toBe('AVAILABLE');
     });
   });
 
@@ -505,7 +531,7 @@ describe('Inventory endpoints', () => {
         .set('Authorization', authHeader(admin))
         .send({ itemId: item.id, serialNumber: 'SER-DUPLICADO' });
       expect(sameItem.status).toBe(409);
-      expect(JSON.stringify(sameItem.body).toLowerCase()).toContain('serial');
+      expect(sameItem.body.message || JSON.stringify(sameItem.body)).toContain('SER-DUPLICADO');
 
       const otherItem = await prismaTest.item.create({
         data: { code: 'OTRO-001', name: 'Otro elemento', categoryId: category.id },
@@ -515,6 +541,9 @@ describe('Inventory endpoints', () => {
         .set('Authorization', authHeader(admin))
         .send({ itemId: otherItem.id, serialNumber: 'SER-DUPLICADO' });
       expect(otherResponse.status).toBe(409);
+      expect(otherResponse.body.message || JSON.stringify(otherResponse.body)).toContain(
+        'SER-DUPLICADO'
+      );
 
       expect(await countUnits()).toBe(before);
     });
@@ -681,12 +710,8 @@ describe('Inventory endpoints', () => {
       const componentItem = await prismaTest.item.create({
         data: { code: 'D1', name: 'Componente compartido', categoryId: category.id },
       });
-      const secondCompound = await createCompound('Otro compuesto', [
-        { item: componentItem },
-      ]);
-      const firstCompound = await createCompound('Compuesto destino', [
-        { item: componentItem },
-      ]);
+      const secondCompound = await createCompound('Otro compuesto', [{ item: componentItem }]);
+      const firstCompound = await createCompound('Compuesto destino', [{ item: componentItem }]);
       const otherParent = await createUnitFor(secondCompound, 'OTRO-P-001');
       const componentUnit = await createUnitFor(componentItem, 'OTRO-C-001');
       await prismaTest.inventoryUnit.update({
@@ -708,9 +733,7 @@ describe('Inventory endpoints', () => {
       const componentItem = await prismaTest.item.create({
         data: { code: 'L1', name: 'Componente prestado', categoryId: category.id },
       });
-      const compound = await createCompound('Compuesto con prestado', [
-        { item: componentItem },
-      ]);
+      const compound = await createCompound('Compuesto con prestado', [{ item: componentItem }]);
       const parentUnit = await createUnitFor(compound, 'PRE-P-001');
       const componentUnit = await createUnitFor(componentItem, 'PRE-C-001');
       await prismaTest.inventoryUnit.update({
@@ -762,6 +785,48 @@ describe('Inventory endpoints', () => {
         where: { id: childOne.id },
       });
       expect(stillAssembled.parentUnitId).toBe(parent.id);
+
+      // Escenario de préstamo vigente: aprobar, empacar y entregar el conjunto completo.
+      const requestId = created.body.data.request.id;
+      const approved = await request(app)
+        .put(`/api/requests/${requestId}/approve`)
+        .set('Authorization', authHeader(admin));
+      expect(approved.status).toBe(200);
+      const packed = await request(app)
+        .put(`/api/requests/${requestId}/pack`)
+        .set('Authorization', authHeader(admin));
+      expect(packed.status).toBe(200);
+      const delivered = await request(app)
+        .put(`/api/requests/${requestId}/deliver`)
+        .set('Authorization', authHeader(admin));
+      expect(delivered.status).toBe(200);
+
+      const loanedUnits = await prismaTest.inventoryUnit.findMany({
+        where: { id: { in: [parent.id, childOne.id, childTwo.id] } },
+      });
+      loanedUnits.forEach((unit) => expect(unit.status).toBe('LOANED'));
+
+      const inventoryLoaned = await request(app)
+        .get('/api/inventory')
+        .query({ itemId: first.id })
+        .set('Authorization', authHeader(admin));
+      expect(
+        inventoryLoaned.body.data.data.filter((row) => row.status === 'AVAILABLE')
+      ).toHaveLength(0);
+
+      const today = new Date().toISOString().slice(0, 10);
+      const catalogLoaned = await request(app)
+        .get('/api/catalog')
+        .query({ from: today, to: today, limit: 50 })
+        .set('Authorization', authHeader(admin));
+      expect(catalogLoaned.status).toBe(200);
+      expect(catalogLoaned.body.data.data.find((row) => row.id === first.id).availableQty).toBe(0);
+      expect(catalogLoaned.body.data.data.find((row) => row.id === second.id).availableQty).toBe(0);
+
+      const stillAssembledLoaned = await prismaTest.inventoryUnit.findUnique({
+        where: { id: childOne.id },
+      });
+      expect(stillAssembledLoaned.parentUnitId).toBe(parent.id);
     });
 
     it('AC-INV-02-7 — Un componente ensamblado no se cuenta dos veces', async () => {
@@ -797,6 +862,20 @@ describe('Inventory endpoints', () => {
         where: { id: { in: [childOne.id, childTwo.id] } },
       });
       units.forEach((unit) => expect(unit.status).toBe('RESERVED'));
+
+      const today = new Date().toISOString().slice(0, 10);
+      const catalogInRange = await request(app)
+        .get('/api/catalog')
+        .query({ from: today, to: today, limit: 50 })
+        .set('Authorization', authHeader(admin));
+      expect(catalogInRange.status).toBe(200);
+      expect(catalogInRange.body.data.data.find((row) => row.id === compound.id).availableQty).toBe(
+        0
+      );
+      expect(catalogInRange.body.data.data.find((row) => row.id === first.id).availableQty).toBe(0);
+      expect(catalogInRange.body.data.data.find((row) => row.id === second.id).availableQty).toBe(
+        0
+      );
     });
 
     it('AC-INV-02-8 — El aparato de un kit es un elemento independiente', async () => {
