@@ -215,11 +215,13 @@ export const requestService = {
 
       // RN-SOL-09: techo del stock para el rango, descontando la propia reserva.
       const range = rangeFromRequest(request);
+      const itemMeta = new Map();
       for (const requestItem of request.requestItems) {
         const approvedQty = approvedByItem.get(requestItem.id);
         const item = await itemRepository.findById(requestItem.itemId);
+        itemMeta.set(requestItem.itemId, item);
         const available = item?.isConsumable
-          ? item.stock ?? 0
+          ? (item.stock ?? 0)
           : await countAvailableUnitsForRange(requestItem.itemId, range, tx, {
               ignoreRequestId: request.id,
             });
@@ -242,6 +244,65 @@ export const requestService = {
           )
         )
       );
+
+      // Si se aprobó menos de lo solicitado, liberar las asignaciones sobrantes (y sus piezas).
+      const refreshedItems = await requestRepository.findRequestItemsByRequestId(id, { tx });
+      const surplusAssignmentIds = [];
+      const releasedUnitIds = new Set();
+
+      for (const requestItem of refreshedItems) {
+        const item = itemMeta.get(requestItem.itemId);
+        if (item?.isConsumable) continue;
+        const approvedQty = approvedByItem.get(requestItem.id);
+        const parentAssignments = requestItem.assignedUnits.filter(
+          (a) => !a.loanedAt && !a.lostAt && a.inventoryUnit?.itemId === requestItem.itemId
+        );
+        if (parentAssignments.length <= approvedQty) continue;
+
+        const surplusParents = parentAssignments.slice(approvedQty);
+        const batchAssignmentIds = new Set(surplusParents.map((a) => a.id));
+        const batchUnitIds = new Set(surplusParents.map((a) => a.inventoryUnitId));
+
+        let expanded = true;
+        while (expanded) {
+          expanded = false;
+          for (const assignment of requestItem.assignedUnits) {
+            if (batchAssignmentIds.has(assignment.id)) continue;
+            if (assignment.loanedAt || assignment.lostAt) continue;
+            if (batchUnitIds.has(assignment.inventoryUnit?.parentUnitId)) {
+              batchAssignmentIds.add(assignment.id);
+              batchUnitIds.add(assignment.inventoryUnitId);
+              expanded = true;
+            }
+          }
+        }
+
+        surplusAssignmentIds.push(...batchAssignmentIds);
+        for (const unitId of batchUnitIds) releasedUnitIds.add(unitId);
+      }
+
+      if (surplusAssignmentIds.length > 0) {
+        await tx.requestItemUnit.deleteMany({
+          where: { id: { in: surplusAssignmentIds } },
+        });
+        const unitIds = [...releasedUnitIds];
+        const remaining = await tx.requestItemUnit.findMany({
+          where: {
+            inventoryUnitId: { in: unitIds },
+            returnedAt: null,
+            lostAt: null,
+          },
+          select: { inventoryUnitId: true },
+        });
+        const stillReserved = new Set(remaining.map((row) => row.inventoryUnitId));
+        for (const unitId of unitIds) {
+          if (stillReserved.has(unitId)) continue;
+          const unit = await tx.inventoryUnit.findUnique({ where: { id: unitId } });
+          if (unit && unit.status === 'RESERVED') {
+            await tx.inventoryUnit.update({ where: { id: unitId }, data: { status: 'AVAILABLE' } });
+          }
+        }
+      }
 
       await requestRepository.update(
         id,
