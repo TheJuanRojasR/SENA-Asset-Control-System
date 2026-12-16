@@ -108,9 +108,15 @@ model User {
   shift         Shift?
   phone         String?   @db.VarChar(50)
   document      String?   @db.VarChar(100)
+  // RN-USR-02: tipo de documento (CC, CE, TI, PA...). La aplicación no fija el catálogo,
+  // solo exige que el alta lo traiga.
+  documentType  String?   @db.VarChar(20)
   imageUrl      String?   @db.VarChar(500)
   isActive      Boolean   @default(true)
   isDeleted     Boolean   @default(false)
+  // RN-AUTH-05: identificador de sesión por usuario. Se incrementa al cerrar sesión y
+  // viaja en el par de tokens; un token con un valor anterior deja de valer.
+  sessionVersion Int      @default(0)
   lastLoginAt   DateTime?
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
