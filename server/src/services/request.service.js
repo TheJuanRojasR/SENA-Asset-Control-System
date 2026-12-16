@@ -18,14 +18,22 @@ export const requestService = {
     if (environmentId) {
       const environment = await environmentRepository.findById(environmentId);
       if (!environment) {
-        throw new AppError('Ambiente no encontrado', HTTP_STATUS.NOT_FOUND, 'ENVIRONMENT_NOT_FOUND');
+        throw new AppError(
+          'Ambiente no encontrado',
+          HTTP_STATUS.NOT_FOUND,
+          'ENVIRONMENT_NOT_FOUND'
+        );
       }
     }
 
     const itemIds = items.map((i) => i.itemId);
     const uniqueItemIds = new Set(itemIds);
     if (uniqueItemIds.size !== itemIds.length) {
-      throw new AppError('No puede repetir ítems en la solicitud', HTTP_STATUS.BAD_REQUEST, 'DUPLICATED_ITEMS');
+      throw new AppError(
+        'No puede repetir ítems en la solicitud',
+        HTTP_STATUS.BAD_REQUEST,
+        'DUPLICATED_ITEMS'
+      );
     }
 
     const range = buildReservationRange({ pickupDate, estimatedDate });
@@ -37,7 +45,11 @@ export const requestService = {
         const item = await itemRepository.findById(itemId);
         itemById.set(itemId, item);
         if (!item) {
-          throw new AppError(`Ítem no encontrado: ${itemId}`, HTTP_STATUS.NOT_FOUND, 'ITEM_NOT_FOUND');
+          throw new AppError(
+            `Ítem no encontrado: ${itemId}`,
+            HTTP_STATUS.NOT_FOUND,
+            'ITEM_NOT_FOUND'
+          );
         }
 
         // AC-ITE-06-1 / RN-INV-45: un elemento dado de baja deja de ofrecerse para
@@ -52,7 +64,7 @@ export const requestService = {
 
         // RN-INV-11: el consumible se controla por cantidad, no por unidades físicas.
         const available = item.isConsumable
-          ? item.stock ?? 0
+          ? (item.stock ?? 0)
           : await countAvailableUnitsForRange(itemId, range, tx);
         if (available < requestedQty) {
           throw new AppError(
@@ -130,7 +142,11 @@ export const requestService = {
     }
 
     if (user.role !== 'ADMIN' && request.requesterId !== user.userId) {
-      throw new AppError('No tiene permisos para ver esta solicitud', HTTP_STATUS.FORBIDDEN, 'FORBIDDEN');
+      throw new AppError(
+        'No tiene permisos para ver esta solicitud',
+        HTTP_STATUS.FORBIDDEN,
+        'FORBIDDEN'
+      );
     }
 
     return { request };
@@ -182,7 +198,11 @@ export const requestService = {
       for (const line of newLines) {
         const item = await itemRepository.findById(line.itemId);
         if (!item) {
-          throw new AppError(`Ítem no encontrado: ${line.itemId}`, HTTP_STATUS.NOT_FOUND, 'ITEM_NOT_FOUND');
+          throw new AppError(
+            `Ítem no encontrado: ${line.itemId}`,
+            HTTP_STATUS.NOT_FOUND,
+            'ITEM_NOT_FOUND'
+          );
         }
         if (!item.isActive) {
           throw new AppError(
@@ -194,7 +214,7 @@ export const requestService = {
         itemsById.set(line.itemId, item);
 
         const available = item.isConsumable
-          ? item.stock ?? 0
+          ? (item.stock ?? 0)
           : await countAvailableUnitsForRange(line.itemId, range, tx, {
               ignoreRequestId: id,
             });
@@ -310,11 +330,13 @@ export const requestService = {
 
       // RN-SOL-09: techo del stock para el rango, descontando la propia reserva.
       const range = rangeFromRequest(request);
+      const itemMeta = new Map();
       for (const requestItem of request.requestItems) {
         const approvedQty = approvedByItem.get(requestItem.id);
         const item = await itemRepository.findById(requestItem.itemId);
+        itemMeta.set(requestItem.itemId, item);
         const available = item?.isConsumable
-          ? item.stock ?? 0
+          ? (item.stock ?? 0)
           : await countAvailableUnitsForRange(requestItem.itemId, range, tx, {
               ignoreRequestId: request.id,
             });
@@ -337,6 +359,71 @@ export const requestService = {
           )
         )
       );
+
+      // Si se aprobó menos de lo solicitado, liberar las asignaciones sobrantes (y sus piezas).
+      const refreshedItems = await requestRepository.findRequestItemsByRequestId(id, { tx });
+      const surplusAssignmentIds = [];
+      const releasedUnitIds = new Set();
+
+      for (const requestItem of refreshedItems) {
+        const item = itemMeta.get(requestItem.itemId);
+        if (item?.isConsumable) continue;
+        const approvedQty = approvedByItem.get(requestItem.id);
+        const parentAssignments = requestItem.assignedUnits.filter(
+          (a) =>
+            !a.loanedAt &&
+            !a.lostAt &&
+            !a.releasedAt &&
+            a.inventoryUnit?.itemId === requestItem.itemId
+        );
+        if (parentAssignments.length <= approvedQty) continue;
+
+        const surplusParents = parentAssignments.slice(approvedQty);
+        const batchAssignmentIds = new Set(surplusParents.map((a) => a.id));
+        const batchUnitIds = new Set(surplusParents.map((a) => a.inventoryUnitId));
+
+        let expanded = true;
+        while (expanded) {
+          expanded = false;
+          for (const assignment of requestItem.assignedUnits) {
+            if (batchAssignmentIds.has(assignment.id)) continue;
+            if (assignment.loanedAt || assignment.lostAt || assignment.releasedAt) continue;
+            if (batchUnitIds.has(assignment.inventoryUnit?.parentUnitId)) {
+              batchAssignmentIds.add(assignment.id);
+              batchUnitIds.add(assignment.inventoryUnitId);
+              expanded = true;
+            }
+          }
+        }
+
+        surplusAssignmentIds.push(...batchAssignmentIds);
+        for (const unitId of batchUnitIds) releasedUnitIds.add(unitId);
+      }
+
+      if (surplusAssignmentIds.length > 0) {
+        await tx.requestItemUnit.updateMany({
+          where: { id: { in: surplusAssignmentIds } },
+          data: { releasedAt: new Date() },
+        });
+        const unitIds = [...releasedUnitIds];
+        const remaining = await tx.requestItemUnit.findMany({
+          where: {
+            inventoryUnitId: { in: unitIds },
+            returnedAt: null,
+            lostAt: null,
+            releasedAt: null,
+          },
+          select: { inventoryUnitId: true },
+        });
+        const stillReserved = new Set(remaining.map((row) => row.inventoryUnitId));
+        for (const unitId of unitIds) {
+          if (stillReserved.has(unitId)) continue;
+          const unit = await tx.inventoryUnit.findUnique({ where: { id: unitId } });
+          if (unit && unit.status === 'RESERVED') {
+            await tx.inventoryUnit.update({ where: { id: unitId }, data: { status: 'AVAILABLE' } });
+          }
+        }
+      }
 
       await requestRepository.update(
         id,
@@ -377,7 +464,11 @@ export const requestService = {
       }
 
       if (request.status !== 'PENDING') {
-        throw new AppError('Solo se pueden rechazar solicitudes pendientes', HTTP_STATUS.CONFLICT, 'INVALID_STATUS');
+        throw new AppError(
+          'Solo se pueden rechazar solicitudes pendientes',
+          HTTP_STATUS.CONFLICT,
+          'INVALID_STATUS'
+        );
       }
 
       // Liberar las unidades reservadas al crear la solicitud.
@@ -481,52 +572,28 @@ export const requestService = {
           });
         }
 
-        // RN-INV-02/24: comprobar la completitud funcional del compuesto asignado.
+        // RN-INV-02/24: comprobar recursivamente la completitud funcional del compuesto asignado
+        // considerando solo piezas libres para esta solicitud o rango (sin reservas solapadas ajenas).
         const components = await itemRepository.findComponents(requestItem.itemId);
         if (components.length > 0) {
-          const parents = await tx.inventoryUnit.findMany({
+          const parentAssignments = await tx.requestItemUnit.findMany({
             where: {
-              id: {
-                in: requestItem.assignedUnits
-                  .map((assignment) => assignment.inventoryUnitId)
-                  .filter(Boolean),
-              },
-              itemId: requestItem.itemId,
-              parentUnitId: null,
+              requestItemId: requestItem.id,
+              returnedAt: null,
+              lostAt: null,
+              releasedAt: null,
+              inventoryUnit: { itemId: requestItem.itemId, parentUnitId: null },
             },
-            include: {
-              childUnits: {
-                where: { status: { in: ['AVAILABLE', 'RESERVED'] }, declaredLost: false },
-                select: { id: true, itemId: true },
-              },
-            },
+            include: { inventoryUnit: true },
           });
 
-          const presentByItem = new Map();
-          for (const parent of parents) {
-            const counts = new Map();
-            for (const child of parent.childUnits) {
-              counts.set(child.itemId, (counts.get(child.itemId) || 0) + 1);
-            }
-            presentByItem.set(parent.id, counts);
-          }
-
-          for (const parent of parents) {
-            const counts = presentByItem.get(parent.id) || new Map();
-            for (const component of components) {
-              const presentQty = counts.get(component.childItemId) || 0;
-              if (presentQty >= (component.quantity ?? 1)) continue;
-              if (component.isRequired) {
-                throw new AppError(
-                  `El conjunto ${parent.id} no tiene el componente obligatorio ${component.childItem?.name ?? component.childItemId}`,
-                  HTTP_STATUS.CONFLICT,
-                  'INCOMPLETE_ASSEMBLY'
-                );
-              }
-              packingNotes.push(
-                `Falta componente opcional: ${component.childItem?.name ?? component.childItemId}`
-              );
-            }
+          for (const assignment of parentAssignments) {
+            await verifyAssemblyCompletenessForPacking(assignment.inventoryUnit, {
+              requestId: id,
+              range,
+              tx,
+              packingNotes,
+            });
           }
         }
       }
@@ -585,9 +652,7 @@ export const requestService = {
       }
 
       const requestItems = await requestRepository.findRequestItemsByRequestId(id, { tx });
-      const desired = new Map(
-        (data.items || []).map((line) => [line.itemId, line.deliveredQty])
-      );
+      const desired = new Map((data.items || []).map((line) => [line.itemId, line.deliveredQty]));
 
       for (const itemId of desired.keys()) {
         if (!requestItems.some((requestItem) => requestItem.itemId === itemId)) {
@@ -652,11 +717,17 @@ export const requestService = {
           continue;
         }
 
-        const pendingAssignments = requestItem.assignedUnits
-          .filter((assignment) => !assignment.loanedAt && !assignment.lostAt && !assignment.releasedAt)
+        const pendingParents = requestItem.assignedUnits
+          .filter(
+            (assignment) =>
+              !assignment.loanedAt &&
+              !assignment.lostAt &&
+              !assignment.releasedAt &&
+              assignment.inventoryUnit?.itemId === requestItem.itemId
+          )
           .slice(0, delta);
 
-        if (pendingAssignments.length < delta) {
+        if (pendingParents.length < delta) {
           throw new AppError(
             'No hay unidades asignadas pendientes para entregar',
             HTTP_STATUS.CONFLICT,
@@ -664,7 +735,28 @@ export const requestService = {
           );
         }
 
-        for (const assignment of pendingAssignments) {
+        const selectedUnitIds = new Set(
+          pendingParents.map((assignment) => assignment.inventoryUnitId)
+        );
+        const selectedAssignmentIds = new Set(pendingParents.map((assignment) => assignment.id));
+        const assignmentsToDeliver = [...pendingParents];
+
+        let expanded = true;
+        while (expanded) {
+          expanded = false;
+          for (const assignment of requestItem.assignedUnits) {
+            if (selectedAssignmentIds.has(assignment.id)) continue;
+            if (assignment.loanedAt || assignment.lostAt || assignment.releasedAt) continue;
+            if (selectedUnitIds.has(assignment.inventoryUnit?.parentUnitId)) {
+              selectedAssignmentIds.add(assignment.id);
+              selectedUnitIds.add(assignment.inventoryUnitId);
+              assignmentsToDeliver.push(assignment);
+              expanded = true;
+            }
+          }
+        }
+
+        for (const assignment of assignmentsToDeliver) {
           const unit = assignment.inventoryUnit;
           // RN-CTX-08 / AC-INV-11-5: al prestarse, la unidad queda ubicada en el ambiente
           // de destino de la solicitud.
@@ -683,7 +775,7 @@ export const requestService = {
           await requestRepository.createMovement(
             {
               type: 'LOAN',
-              itemId: requestItem.itemId,
+              itemId: unit.itemId,
               inventoryUnitId: unit.id,
               quantity: 1,
               responsibleId: adminId,
@@ -693,11 +785,7 @@ export const requestService = {
           );
         }
 
-        await requestRepository.updateRequestItem(
-          requestItem.id,
-          { deliveredQty: target },
-          { tx }
-        );
+        await requestRepository.updateRequestItem(requestItem.id, { deliveredQty: target }, { tx });
       }
 
       const refreshedItems = await requestRepository.findRequestItemsByRequestId(id, { tx });
@@ -868,7 +956,6 @@ export const requestService = {
       return { request: await requestRepository.findById(id, { tx }) };
     });
   },
-
 };
 
 /**
@@ -914,15 +1001,13 @@ async function assignUnitsToRequestItem(
       });
 
       for (const child of parentUnit.childUnits || []) {
-        await requestRepository.updateInventoryUnit(child.id, { status: 'RESERVED' }, { tx });
-        await requestRepository.createRequestItemUnit(
-          { requestItemId, inventoryUnitId: child.id },
-          { tx }
-        );
-        await createReservationMovement(
-          { itemId, unit: child, actorId, requestId },
-          tx
-        );
+        if (!unitIsFreeForRange({ ...child, parentUnit }, range)) continue;
+        await reserveUnit(child, requestItemId, {
+          tx,
+          actorId,
+          requestId,
+          itemId: child.itemId,
+        });
       }
     }
 
@@ -999,12 +1084,6 @@ async function releaseAssignedUnits(requestId, tx) {
   }
 }
 
-function countAssignedParentUnits(requestItem) {
-  return requestItem.assignedUnits.filter(
-    (assignment) => assignment.inventoryUnit?.itemId === requestItem.itemId
-  ).length;
-}
-
 async function generateRequestCode({ tx } = {}) {
   const now = new Date();
   const yyyymmdd = now.toISOString().slice(0, 10).replace(/-/g, '');
@@ -1029,7 +1108,12 @@ async function createReservationMovement({ itemId, unit, actorId, requestId }, t
   );
 }
 
-const ACTIVE_RESERVATION_STATUSES = new Set(['PENDING', 'APPROVED', 'PACKED']);
+const ACTIVE_RESERVATION_STATUSES = new Set([
+  'PENDING',
+  'APPROVED',
+  'PACKED',
+  'PARTIALLY_DELIVERED',
+]);
 
 const toUtcDay = (value) => {
   const date = new Date(value);
@@ -1122,4 +1206,86 @@ function unitIsFreeForRange(unit, range, { ignoreRequestId = null } = {}) {
 async function countAvailableUnitsForRange(itemId, range, tx, { ignoreRequestId = null } = {}) {
   const units = await requestRepository.findUnitsForRange(itemId, { tx });
   return units.filter((unit) => unitIsFreeForRange(unit, range, { ignoreRequestId })).length;
+}
+
+/**
+ * RN-INV-02/24/27: verifica recursivamente la completitud de un conjunto al empacarlo.
+ * Una pieza comprometida por otra solicitud en un rango solapado no cuenta como disponible.
+ */
+async function verifyAssemblyCompletenessForPacking(
+  parentUnit,
+  { requestId, range, tx, packingNotes, visited = new Set() }
+) {
+  if (!parentUnit || visited.has(parentUnit.id)) return;
+  visited.add(parentUnit.id);
+
+  const components = await itemRepository.findComponents(parentUnit.itemId);
+  if (components.length === 0) return;
+
+  const childUnits = await tx.inventoryUnit.findMany({
+    where: {
+      parentUnitId: parentUnit.id,
+      status: { in: ['AVAILABLE', 'RESERVED'] },
+      declaredLost: false,
+      disposalInProgress: false,
+    },
+    include: {
+      requestItemUnits: {
+        where: { returnedAt: null, lostAt: null, releasedAt: null },
+        select: {
+          requestItem: {
+            select: {
+              request: {
+                select: {
+                  id: true,
+                  status: true,
+                  pickupDate: true,
+                  requestDate: true,
+                  estimatedDate: true,
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+
+  const presentChildren = childUnits.filter((child) => {
+    const reservedForThisRequest = (child.requestItemUnits || []).some(
+      (assignment) => assignment.requestItem?.request?.id === requestId
+    );
+    if (reservedForThisRequest) return true;
+    return !unitHasOverlappingReservation(child, range, requestId);
+  });
+
+  const counts = new Map();
+  for (const child of presentChildren) {
+    counts.set(child.itemId, (counts.get(child.itemId) || 0) + 1);
+  }
+
+  for (const component of components) {
+    const presentQty = counts.get(component.childItemId) || 0;
+    if (presentQty >= (component.quantity ?? 1)) continue;
+    if (component.isRequired) {
+      throw new AppError(
+        `El conjunto ${parentUnit.id} no tiene el componente obligatorio ${component.childItem?.name ?? component.childItemId}`,
+        HTTP_STATUS.CONFLICT,
+        'INCOMPLETE_ASSEMBLY'
+      );
+    }
+    packingNotes.push(
+      `Falta componente opcional: ${component.childItem?.name ?? component.childItemId}`
+    );
+  }
+
+  for (const child of presentChildren) {
+    await verifyAssemblyCompletenessForPacking(child, {
+      requestId,
+      range,
+      tx,
+      packingNotes,
+      visited: new Set(visited),
+    });
+  }
 }

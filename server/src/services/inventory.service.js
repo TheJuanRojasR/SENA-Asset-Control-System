@@ -284,11 +284,16 @@ export const inventoryService = {
 
     const now = new Date();
     const donated = existing.ownership === 'DONATED';
+    const keepStartedDisposal = !donated && existing.disposalInProgress;
     const unit = await inventoryRepository.update(id, {
       declaredLost: true,
-      disposalReason: reason,
-      disposalStartedAt: now,
-      disposalStartedById: userId ?? null,
+      ...(keepStartedDisposal
+        ? {}
+        : {
+            disposalReason: reason,
+            disposalStartedAt: now,
+            disposalStartedById: userId ?? null,
+          }),
       ...(donated
         ? {
             status: 'DISPOSED',
@@ -550,15 +555,13 @@ export const inventoryService = {
   },
 };
 
-
-function escapeRegExp(string) {
-  return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
+const COMMITTED_UNIT_STATUSES = new Set(['RESERVED', 'LOANED']);
 
 /**
  * Completitud funcional de una unidad de compuesto (RN-INV-10, RN-INV-27).
- * Presente = físicamente dentro (status AVAILABLE). Los faltantes obligatorios llevan su
- * tenedor si salieron sueltos; la recursión evalúa los compuestos ensamblados.
+ * Presente = físicamente dentro (AVAILABLE) o comprometida junto al conjunto en la misma
+ * solicitud. Los faltantes obligatorios llevan su tenedor si salieron sueltos; la
+ * recursión evalúa los compuestos ensamblados.
  */
 async function computeUnitCompleteness(unit, visited = new Set()) {
   if (visited.has(unit.id)) {
@@ -568,15 +571,38 @@ async function computeUnitCompleteness(unit, visited = new Set()) {
 
   const components = await inventoryRepository.findItemComponents(unit.itemId);
   const childUnits = await inventoryRepository.findChildUnits(unit.id);
-  const physicallyInside = childUnits.filter((child) => child.status === 'AVAILABLE');
+
+  let parentRequestIds = new Set();
+  let activeByUnit = new Map();
+  if (
+    COMMITTED_UNIT_STATUSES.has(unit.status) &&
+    childUnits.some((child) => COMMITTED_UNIT_STATUSES.has(child.status))
+  ) {
+    activeByUnit = await inventoryRepository.findActiveCommitmentRequestIds([
+      unit.id,
+      ...childUnits.map((c) => c.id),
+    ]);
+    parentRequestIds = activeByUnit.get(unit.id) || new Set();
+  }
+
+  const isWithAssembly = (child) => {
+    if (child.status === 'AVAILABLE') return true;
+    if (!COMMITTED_UNIT_STATUSES.has(child.status) || parentRequestIds.size === 0) return false;
+    const childRequestIds = activeByUnit.get(child.id);
+    if (!childRequestIds) return false;
+    return [...childRequestIds].some((reqId) => parentRequestIds.has(reqId));
+  };
+
+  const presentUnits = childUnits.filter(isWithAssembly);
 
   const presentByItem = new Map();
-  for (const child of physicallyInside) {
+  for (const child of presentUnits) {
     presentByItem.set(child.itemId, (presentByItem.get(child.itemId) || 0) + 1);
   }
 
   const missingComponents = [];
   const optionalMissing = [];
+  const excludedIds = [...parentRequestIds];
 
   for (const component of components) {
     const requiredQty = component.quantity ?? 1;
@@ -594,7 +620,8 @@ async function computeUnitCompleteness(unit, visited = new Set()) {
     // RN-PRE-02: si la pieza salió suelta, el compromiso dice quién la tiene.
     const commitment = await inventoryRepository.findLooseCommitment(
       unit.id,
-      component.childItemId
+      component.childItemId,
+      excludedIds
     );
     if (commitment) {
       entry.holder = commitment.requestItem?.request?.requester ?? null;
@@ -607,7 +634,7 @@ async function computeUnitCompleteness(unit, visited = new Set()) {
 
   // RN-INV-27: un compuesto dentro de otro se evalúa recursivamente y sus faltantes
   // obligatorios se informan también en el conjunto padre.
-  for (const childUnit of physicallyInside) {
+  for (const childUnit of presentUnits) {
     const childCompleteness = await computeUnitCompleteness(childUnit, new Set(visited));
     if (!childCompleteness.isComplete) {
       missingComponents.push(...childCompleteness.missingComponents);
@@ -620,4 +647,3 @@ async function computeUnitCompleteness(unit, visited = new Set()) {
     optionalMissing,
   };
 }
-
