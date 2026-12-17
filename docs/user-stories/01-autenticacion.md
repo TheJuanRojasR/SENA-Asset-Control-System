@@ -8,7 +8,7 @@ Este módulo resuelve el acceso al sistema: comprobar la identidad de quien inic
 
 Lo usan **ambos actores**: el administrador para llegar a la escritura del padrón y del inventario, y el instructor para solicitar, recoger y devolver equipos. En la práctica este módulo, y no otro, decide cuánto dura una sesión (15 minutos el acceso y 8 horas el refresco), cuándo se rechaza un intento de inicio y cuándo una sesión deja de servir.
 
-Si el módulo falla, el sistema permite confirmar qué correos existen, seguir usando una credencial capturada después de cerrar sesión o entrar con una cuenta desactivada. Sobre el inventario real del Ambiente 104 (`RN-CTX-01`) esas son brechas de producción, no defectos cosméticos. Estado hoy: **14 criterios `OK`, 6 `GAP`** con sus defectos `DEF-AUTH-001` a `DEF-AUTH-006`, y **2 criterios sin ejecutar**.
+Si el módulo falla, el sistema permite confirmar qué correos existen, seguir usando una credencial capturada después de cerrar sesión o entrar con una cuenta desactivada. Sobre el inventario real del Ambiente 104 (`RN-CTX-01`) esas son brechas de producción, no defectos cosméticos. Estado hoy: **15 criterios `OK`, 5 `GAP`** con sus defectos `DEF-AUTH-002` a `DEF-AUTH-006`, **1 `FALTA`** (`AC-AUTH-01-7`, pendiente de implementación) y **1 sin ejecutar**.
 
 ## Alcance
 
@@ -76,7 +76,7 @@ Los criterios nombran la clase de actor y de estado; los correos, contraseñas, 
 **Como** administrador o instructor **quiero** iniciar sesión con mi correo y mi contraseña **para** acceder a las funciones que corresponden a mi rol.
 
 **Prioridad:** alta — sin sesión no existe ninguna otra función del sistema (`RN-CTX-05`).
-**Estado:** implementada en su mayoría — 5 `OK`, 1 `GAP` (`DEF-AUTH-001`); `AC-AUTH-01-7` está sin ejecutar.
+**Estado:** 6 `OK`; `AC-AUTH-01-7` queda en `FALTA` (falta el limitador de intentos de `RN-AUTH-06`).
 
 #### AC-AUTH-01-1 — Inicio de sesión exitoso
 
@@ -145,7 +145,7 @@ La cuenta **existe**, pero el intento de acceso no puede decirlo. Las tres ramas
 | Contraseña incorrecta | Idéntica a la anterior |
 | Cuenta desactivada | Idéntica a la anterior |
 
-Hoy responde `401 USER_INACTIVE` con «Usuario inactivo», distinto de `INVALID_CREDENTIALS`, y permite confirmar que un correo existe: es `DEF-AUTH-001`.
+Corregido en #88 (`DEF-AUTH-001`): la cuenta desactivada responde `401 INVALID_CREDENTIALS` con «Credenciales inválidas», idéntico a los otros dos rechazos.
 
 #### AC-AUTH-01-6 — Cuerpo inválido
 
@@ -357,7 +357,7 @@ Ninguna regla fija el mensaje ni la forma del cuerpo; el endpoint concreto con e
 |-----------|------|--------|---------|
 | Correo que no pertenece a ninguna cuenta | 401 | `INVALID_CREDENTIALS` | «Credenciales inválidas» |
 | Contraseña incorrecta | 401 | `INVALID_CREDENTIALS` | «Credenciales inválidas», idéntico al anterior |
-| Cuenta desactivada | 401 | `INVALID_CREDENTIALS` | «Credenciales inválidas», idéntico a los dos anteriores. Hoy: `USER_INACTIVE` / «Usuario inactivo» (`DEF-AUTH-001`) |
+| Cuenta desactivada | 401 | `INVALID_CREDENTIALS` | «Credenciales inválidas», idéntico a los dos anteriores |
 | Cuerpo de inicio de sesión inválido (sin correo o correo sin formato) | 400 | `VALIDATION_ERROR` | Detalla los campos fallidos; el texto no lo fija ninguna regla |
 | Combinación de IP y correo con 5 fallos en 15 minutos | No lo fija ninguna regla | No lo fija ninguna regla | No debe revelar si la cuenta existe; sin cookie |
 | Renovación sin credencial | 400 | `MISSING_TOKEN` | No lo fija ninguna regla |
@@ -416,9 +416,9 @@ Un criterio se marca `OK` o `GAP` **solo** cuando su test corre, nunca por lectu
 | `AC-AUTH-01-2` | `RN-AUTH-03` | `OK` |
 | `AC-AUTH-01-3` | `RN-AUTH-03` | `OK` |
 | `AC-AUTH-01-4` | `RN-AUTH-08` | `OK` |
-| `AC-AUTH-01-5` | `RN-AUTH-03` | `GAP` — `DEF-AUTH-001` |
+| `AC-AUTH-01-5` | `RN-AUTH-03` | `OK` |
 | `AC-AUTH-01-6` | `Estándar` | `OK` |
-| `AC-AUTH-01-7` | `RN-AUTH-06` | Sin ejecutar |
+| `AC-AUTH-01-7` | `RN-AUTH-06` | `FALTA` |
 | `AC-AUTH-02-1` | `RN-AUTH-02` | `OK` |
 | `AC-AUTH-02-2` | `Estándar` | `OK` |
 | `AC-AUTH-02-3` | `Estándar` | `OK` |
@@ -435,7 +435,7 @@ Un criterio se marca `OK` o `GAP` **solo** cuando su test corre, nunca por lectu
 | `AC-AUTH-05-1` | `RN-CTX-05` | `OK` |
 | `AC-AUTH-05-2` | `Estándar` | `OK` |
 
-Totales: **22 criterios, 14 `OK`, 6 `GAP`, 2 sin ejecutar**. Los dos sin ejecutar quedarán `FALTA` —trabajo pendiente de implementación, no defecto— cuando se ejecuten: no hay ningún limitador de intentos y el refresco vive 7 días en lugar de 8 horas.
+Totales: **22 criterios, 15 `OK`, 5 `GAP`, 1 `FALTA` y 1 sin ejecutar**. `AC-AUTH-01-7` quedó en `FALTA` —trabajo pendiente de implementación, no defecto— al ejecutarse: no existe limitador de intentos; `AC-AUTH-02-6` sigue sin ejecutar: el refresco vive 7 días en lugar de 8 horas.
 
 ### Defectos
 
