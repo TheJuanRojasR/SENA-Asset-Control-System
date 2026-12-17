@@ -707,4 +707,73 @@ describe('Auth endpoints', () => {
       expect(refreshNuevo.status).toBe(200);
     });
   });
+
+  describe('AC-AUTH-05-1 — Instructor en una acción administrativa', () => {
+    it('AC-AUTH-05-1 — un instructor no puede crear usuarios: responde 403 FORBIDDEN y no crea ni modifica registros', async () => {
+      await prismaTest.user.create({
+        data: {
+          email: 'cmendoza@sena.edu.co',
+          passwordHash: await bcrypt.hash('Instructor2024', 10),
+          fullName: 'Instructor Test',
+          role: 'INSTRUCTOR',
+          shift: 'MORNING',
+          isActive: true,
+        },
+      });
+
+      const login = await request(app).post('/api/auth/login').send({
+        email: 'cmendoza@sena.edu.co',
+        password: 'Instructor2024',
+      });
+      expect(login.status).toBe(200);
+      const accessToken = login.body.data.accessToken;
+
+      const usuariosAntes = await prismaTest.user.count();
+      const adminAntes = await prismaTest.user.findFirst({
+        where: { email: 'admin@sena.edu.co' },
+      });
+      const instructorAntes = await prismaTest.user.findFirst({
+        where: { email: 'cmendoza@sena.edu.co' },
+      });
+
+      const response = await request(app)
+        .post('/api/users')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send({
+          fullName: 'Usuario Nuevo',
+          email: 'nuevo@sena.edu.co',
+          password: 'Password123',
+          role: 'INSTRUCTOR',
+          shift: 'MORNING',
+        });
+
+      expect(response.status).toBe(403);
+      expect(response.body.code).toBe('FORBIDDEN');
+      expect(response.body.success).toBe(false);
+
+      // Sin efectos: no se crea ni se modifica ningún registro.
+      expect(await prismaTest.user.count()).toBe(usuariosAntes);
+      expect(await prismaTest.user.findFirst({ where: { email: 'nuevo@sena.edu.co' } })).toBeNull();
+      expect(await prismaTest.user.findFirst({ where: { email: 'admin@sena.edu.co' } })).toEqual(
+        adminAntes
+      );
+      expect(await prismaTest.user.findFirst({ where: { email: 'cmendoza@sena.edu.co' } })).toEqual(
+        instructorAntes
+      );
+    });
+  });
+
+  describe('AC-AUTH-05-2 — Endpoint protegido sin sesión', () => {
+    it('AC-AUTH-05-2 — GET /api/users sin token responde 401 UNAUTHORIZED y el cuerpo no trae datos de usuarios', async () => {
+      const usuariosAntes = await prismaTest.user.count();
+
+      const response = await request(app).get('/api/users');
+
+      expect(response.status).toBe(401);
+      expect(response.body.code).toBe('UNAUTHORIZED');
+      expect(response.body.data).toBeUndefined();
+      expect(JSON.stringify(response.body)).not.toMatch(/admin@sena\.edu\.co|Admin Test/i);
+      expect(await prismaTest.user.count()).toBe(usuariosAntes);
+    });
+  });
 });
