@@ -605,6 +605,27 @@ describe('Auth endpoints', () => {
     });
   });
 
+  describe('AC-AUTH-03-1 — Cierre de sesión', () => {
+    it('AC-AUTH-03-1 — POST /api/auth/logout responde 200 y elimina la cookie de refresco en el navegador', async () => {
+      const login = await request(app).post('/api/auth/login').send({
+        email: 'admin@sena.edu.co',
+        password: 'AdminSENA2024',
+      });
+      expect(login.status).toBe(200);
+      const cookie = obtenerCookieRefresco(login).split(';')[0];
+
+      const logout = await request(app).post('/api/auth/logout').set('Cookie', cookie);
+
+      expect(logout.status).toBe(200);
+
+      // La cookie de refresco se elimina en el navegador: valor vacío y expiración pasada.
+      const cookieLimpiada = obtenerCookieRefresco(logout);
+      expect(cookieLimpiada).toBeDefined();
+      expect(cookieLimpiada).toMatch(/^refreshToken=;/);
+      expect(cookieLimpiada).toMatch(/Expires=Thu, 01 Jan 1970 00:00:00 GMT|Max-Age=0/i);
+    });
+  });
+
   describe('AC-AUTH-03-2 — El token de refresco deja de servir', () => {
     it('AC-AUTH-03-2 — el token de refresco capturado deja de renovar tras cerrar sesión', async () => {
       const login = await request(app).post('/api/auth/login').send({

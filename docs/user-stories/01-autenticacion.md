@@ -8,7 +8,7 @@ Este módulo resuelve el acceso al sistema: comprobar la identidad de quien inic
 
 Lo usan **ambos actores**: el administrador para llegar a la escritura del padrón y del inventario, y el instructor para solicitar, recoger y devolver equipos. En la práctica este módulo, y no otro, decide cuánto dura una sesión (15 minutos el acceso y 8 horas el refresco), cuándo se rechaza un intento de inicio y cuándo una sesión deja de servir.
 
-Si el módulo falla, el sistema permite confirmar qué correos existen, seguir usando una credencial capturada después de cerrar sesión o entrar con una cuenta desactivada. Sobre el inventario real del Ambiente 104 (`RN-CTX-01`) esas son brechas de producción, no defectos cosméticos. Estado hoy: **16 criterios `OK`, 4 `GAP`** con sus defectos `DEF-AUTH-003` a `DEF-AUTH-006` y **2 `FALTA`** (`AC-AUTH-01-7` y `AC-AUTH-02-6`, pendientes de implementación).
+Si el módulo falla, el sistema permite confirmar qué correos existen, seguir usando una credencial capturada después de cerrar sesión o entrar con una cuenta desactivada. Sobre el inventario real del Ambiente 104 (`RN-CTX-01`) esas son brechas de producción, no defectos cosméticos. Estado hoy: **17 criterios `OK`, 3 `GAP`** con sus defectos `DEF-AUTH-004` a `DEF-AUTH-006` y **2 `FALTA`** (`AC-AUTH-01-7` y `AC-AUTH-02-6`, pendientes de implementación).
 
 ## Alcance
 
@@ -248,7 +248,7 @@ El acceso vive 15 minutos (coincide con la regla) y el refresco vive **7 días**
 **Como** instructor o administrador con una sesión iniciada **quiero** cerrar mi sesión **para** que nadie pueda continuar usándola en este dispositivo.
 
 **Prioridad:** alta — si cerrar sesión no cierra nada, la credencial de un dispositivo sigue sirviendo en otro.
-**Estado:** implementada en su mayoría — 1 `OK`, 1 `GAP` (`DEF-AUTH-003`).
+**Estado:** 2 `OK`.
 
 Cerrar la sesión es terminar **el par** de tokens, no solo olvidar una de sus mitades: eliminar la cookie es la mitad visible, e invalidar la credencial en el servidor es la que importa.
 
@@ -266,7 +266,7 @@ El criterio no dice nada sobre el servidor: esa mitad es `AC-AUTH-03-2`.
 **Cuando** cierra sesión y luego intenta renovar con ese token capturado.
 **Entonces** la respuesta es `401`.
 
-El mecanismo es un identificador de sesión por usuario que se incrementa al cerrar sesión; el criterio no fija cómo se guarda ni se consulta. Hoy el cierre de sesión **solo borra la cookie en el cliente**: no hay registro de revocación, y la credencial capturada sigue siendo válida hasta su vencimiento (hoy 7 días en el código) — `DEF-AUTH-003`.
+El mecanismo es un identificador de sesión por usuario que se incrementa al cerrar sesión; el criterio no fija cómo se guarda ni se consulta. Corregido en #88 (`DEF-AUTH-003`): cerrar sesión incrementa ese identificador y la credencial capturada deja de renovar (`401`).
 
 ### US-AUTH-04 — Consultar el perfil propio
 
@@ -426,7 +426,7 @@ Un criterio se marca `OK` o `GAP` **solo** cuando su test corre, nunca por lectu
 | `AC-AUTH-02-5` | `Estándar` | `OK` |
 | `AC-AUTH-02-6` | `RN-AUTH-07` | `FALTA` |
 | `AC-AUTH-03-1` | `RN-AUTH-01` | `OK` |
-| `AC-AUTH-03-2` | `RN-AUTH-04` | `GAP` — `DEF-AUTH-003` |
+| `AC-AUTH-03-2` | `RN-AUTH-04` | `OK` |
 | `AC-AUTH-04-1` | `Estándar` | `GAP` — `DEF-AUTH-004` |
 | `AC-AUTH-04-2` | `Estándar` | `OK` |
 | `AC-AUTH-04-3` | `Estándar` | `OK` |
@@ -435,7 +435,7 @@ Un criterio se marca `OK` o `GAP` **solo** cuando su test corre, nunca por lectu
 | `AC-AUTH-05-1` | `RN-CTX-05` | `OK` |
 | `AC-AUTH-05-2` | `Estándar` | `OK` |
 
-Totales: **22 criterios, 16 `OK`, 4 `GAP` y 2 `FALTA`**. Los dos `FALTA` —trabajo pendiente de implementación, no defecto— son `AC-AUTH-01-7` (no existe limitador de intentos) y `AC-AUTH-02-6` (el refresco vive 7 días en lugar de 8 horas).
+Totales: **22 criterios, 17 `OK`, 3 `GAP` y 2 `FALTA`**. Los dos `FALTA` —trabajo pendiente de implementación, no defecto— son `AC-AUTH-01-7` (no existe limitador de intentos) y `AC-AUTH-02-6` (el refresco vive 7 días en lugar de 8 horas).
 
 ### Defectos
 
