@@ -333,6 +333,103 @@ describe('Auth endpoints', () => {
     });
   });
 
+  describe('AC-AUTH-02-1 — Renovación exitosa', () => {
+    it('AC-AUTH-02-1 — /refresh con la cookie devuelve un access token nuevo, sin refresh token en el cuerpo y reemite la cookie', async () => {
+      const login = await request(app).post('/api/auth/login').send({
+        email: 'admin@sena.edu.co',
+        password: 'AdminSENA2024',
+      });
+      expect(login.status).toBe(200);
+      const cookieLogin = obtenerCookieRefresco(login).split(';')[0];
+
+      const response = await request(app)
+        .post('/api/auth/refresh')
+        .set('Cookie', cookieLogin)
+        .send();
+
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(typeof response.body.data.accessToken).toBe('string');
+      expect(response.body.data.accessToken.length).toBeGreaterThan(0);
+
+      // El token de refresco nunca viaja en el cuerpo (RN-AUTH-02).
+      const tokenRefresco = cookieLogin.split('=')[1];
+      expect(response.body.data.refreshToken).toBeUndefined();
+      expect(JSON.stringify(response.body)).not.toContain(tokenRefresco);
+
+      // La respuesta reemite la cookie de refresco.
+      const cookieReemitida = obtenerCookieRefresco(response);
+      expect(cookieReemitida).toBeDefined();
+      expect(cookieReemitida).toMatch(/HttpOnly/i);
+    });
+  });
+
+  describe('AC-AUTH-02-2 — Sin token de refresco', () => {
+    it('AC-AUTH-02-2 — sin cookie y sin token en el cuerpo responde 400 MISSING_TOKEN y no emite cookie', async () => {
+      const response = await request(app).post('/api/auth/refresh').send({});
+
+      expect(response.status).toBe(400);
+      expect(response.body.code).toBe('MISSING_TOKEN');
+      expect(response.headers['set-cookie']).toBeUndefined();
+    });
+  });
+
+  describe('AC-AUTH-02-3 — Token de refresco inválido o expirado', () => {
+    it('AC-AUTH-02-3 — un token firmado con otra clave responde 401 INVALID_TOKEN y no emite cookie', async () => {
+      const tokenOtraClave = jwt.sign(
+        { userId: 1, email: 'admin@sena.edu.co', role: 'ADMIN', sv: 0 },
+        'otra-clave-que-no-es-la-del-servidor'
+      );
+
+      const response = await request(app)
+        .post('/api/auth/refresh')
+        .set('Cookie', `refreshToken=${tokenOtraClave}`)
+        .send();
+
+      expect(response.status).toBe(401);
+      expect(response.body.code).toBe('INVALID_TOKEN');
+      expect(response.headers['set-cookie']).toBeUndefined();
+    });
+
+    it('AC-AUTH-02-3 — un token de refresco expirado responde 401 y no emite cookie', async () => {
+      const admin = await prismaTest.user.findFirst({ where: { email: 'admin@sena.edu.co' } });
+      const tokenExpirado = jwt.sign(
+        { userId: admin.id, email: admin.email, role: admin.role, sv: 0 },
+        env.JWT_REFRESH_SECRET,
+        { expiresIn: -60 }
+      );
+
+      const response = await request(app)
+        .post('/api/auth/refresh')
+        .set('Cookie', `refreshToken=${tokenExpirado}`)
+        .send();
+
+      expect(response.status).toBe(401);
+      expect(response.headers['set-cookie']).toBeUndefined();
+    });
+  });
+
+  describe('AC-AUTH-02-4 — Usuario desactivado después de iniciar sesión', () => {
+    it('AC-AUTH-02-4 — renovar con la cuenta desactivada responde 401 y no emite cookie nueva', async () => {
+      const login = await request(app).post('/api/auth/login').send({
+        email: 'admin@sena.edu.co',
+        password: 'AdminSENA2024',
+      });
+      expect(login.status).toBe(200);
+      const cookie = obtenerCookieRefresco(login).split(';')[0];
+
+      await prismaTest.user.updateMany({
+        where: { email: 'admin@sena.edu.co' },
+        data: { isActive: false },
+      });
+
+      const response = await request(app).post('/api/auth/refresh').set('Cookie', cookie).send();
+
+      expect(response.status).toBe(401);
+      expect(response.headers['set-cookie']).toBeUndefined();
+    });
+  });
+
   describe('AC-AUTH-02-5 — Tipo de dato inválido en /refresh', () => {
     it('AC-AUTH-02-5 — un token de tipo numérico responde 400 VALIDATION_ERROR y no verifica la firma', async () => {
       const response = await request(app).post('/api/auth/refresh').send({ refreshToken: 12345 });
@@ -343,45 +440,83 @@ describe('Auth endpoints', () => {
       expect(response.body.code).not.toBe('INVALID_TOKEN');
       expect(response.headers['set-cookie']).toBeUndefined();
     });
+  });
 
-    it('AC-AUTH-02-2 — sin cookie y sin token en el cuerpo responde 400 MISSING_TOKEN', async () => {
-      const response = await request(app).post('/api/auth/refresh').send({});
-
-      expect(response.status).toBe(400);
-      expect(response.body.code).toBe('MISSING_TOKEN');
+  describe('AC-AUTH-02-6 — La sesión dura una jornada: 8 horas de refresco y 15 minutos de acceso', () => {
+    beforeEach(() => {
+      // Solo se congela el reloj: los timers reales siguen vivos para que Supertest espere la respuesta.
+      jest.useFakeTimers({
+        doNotFake: [
+          'nextTick',
+          'setImmediate',
+          'clearImmediate',
+          'setTimeout',
+          'clearTimeout',
+          'setInterval',
+          'clearInterval',
+          'queueMicrotask',
+          'performance',
+          'hrtime',
+        ],
+      });
+      jest.setSystemTime(new Date('2026-01-01T08:00:00.000Z'));
     });
 
-    it('AC-AUTH-02-1 — el token puede venir en la cookie sin cuerpo', async () => {
-      await prismaTest.user.updateMany({
-        where: { email: 'admin@sena.edu.co' },
-        data: {
-          shift: 'MORNING',
-          phone: '3001112233',
-          document: '1010101010',
-          imageUrl: 'https://example.com/avatar.png',
-        },
-      });
-
-      const login = await request(app).post('/api/auth/login').send({
-        email: 'admin@sena.edu.co',
-        password: 'AdminSENA2024',
-      });
-
-      const cookie = login.headers['set-cookie'][0].split(';')[0];
-
-      const response = await request(app).post('/api/auth/refresh').set('Cookie', cookie).send();
-
-      expect(response.status).toBe(200);
-      expect(response.body.data.accessToken).toBeDefined();
-      expect(Object.keys(response.body.data.user).sort()).toEqual(
-        Object.keys(login.body.data.user).sort()
-      );
-      expect(response.body.data.user.shift).toBe('MORNING');
-      expect(response.body.data.user.phone).toBe('3001112233');
-      expect(response.body.data.user.document).toBe('1010101010');
-      expect(response.body.data.user.imageUrl).toBe('https://example.com/avatar.png');
-      expect(response.body.data.user.lastLoginAt).toBeDefined();
+    afterEach(() => {
+      jest.useRealTimers();
     });
+
+    // FALTA: hoy el token de refresco vive 7 días (JWT_REFRESH_EXPIRES_IN) en lugar de
+    // 8 horas absolutas desde el inicio de sesión. El test describe el comportamiento correcto.
+    it.failing(
+      'AC-AUTH-02-6 — renueva dentro de las 8 horas y rechaza pasadas las 8 horas desde el inicio de sesión, sin extender la sesión con el uso',
+      async () => {
+        const login = await request(app).post('/api/auth/login').send({
+          email: 'admin@sena.edu.co',
+          password: 'AdminSENA2024',
+        });
+        expect(login.status).toBe(200);
+        const cookieLogin = obtenerCookieRefresco(login).split(';')[0];
+
+        // Renovar dentro del plazo: menos de 8 horas desde el inicio de sesión.
+        jest.setSystemTime(new Date('2026-01-01T09:00:00.000Z')); // 1 h después del login
+        const primeraRenovacion = await request(app)
+          .post('/api/auth/refresh')
+          .set('Cookie', cookieLogin)
+          .send();
+        expect(primeraRenovacion.status).toBe(200);
+        expect(typeof primeraRenovacion.body.data.accessToken).toBe('string');
+        expect(primeraRenovacion.body.data.accessToken.length).toBeGreaterThan(0);
+        const cookiePrimera = obtenerCookieRefresco(primeraRenovacion);
+        expect(cookiePrimera).toBeDefined();
+
+        // El uso no extiende la sesión: renovaciones dentro de la jornada y luego,
+        // justo después de las 8 horas desde el inicio de sesión, hay que volver a entrar.
+        jest.setSystemTime(new Date('2026-01-01T12:00:00.000Z')); // 4 h después del login
+        const segundaRenovacion = await request(app)
+          .post('/api/auth/refresh')
+          .set('Cookie', cookiePrimera.split(';')[0])
+          .send();
+        expect(segundaRenovacion.status).toBe(200);
+        const cookieSegunda = obtenerCookieRefresco(segundaRenovacion);
+        expect(cookieSegunda).toBeDefined();
+
+        jest.setSystemTime(new Date('2026-01-01T15:00:00.000Z')); // 7 h después del login
+        const terceraRenovacion = await request(app)
+          .post('/api/auth/refresh')
+          .set('Cookie', cookieSegunda.split(';')[0])
+          .send();
+        expect(terceraRenovacion.status).toBe(200);
+
+        jest.setSystemTime(new Date('2026-01-01T16:01:00.000Z')); // 8 h 1 min después del login
+        const trasLasOchoHoras = await request(app)
+          .post('/api/auth/refresh')
+          .set('Cookie', obtenerCookieRefresco(terceraRenovacion).split(';')[0])
+          .send();
+        expect(trasLasOchoHoras.status).toBe(401);
+        expect(trasLasOchoHoras.headers['set-cookie']).toBeUndefined();
+      }
+    );
   });
 
   describe('AC-AUTH-04-1 — Contrato idéntico al del inicio de sesión', () => {
