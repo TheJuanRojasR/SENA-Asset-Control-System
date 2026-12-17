@@ -10,7 +10,7 @@ código, los defectos actuales quedarían documentados como requisitos.
 
 Son **doce documentos**: el contexto de negocio con las **126 reglas** y el modelo de reservas, y
 **once módulos** con **59 historias** y **285 criterios de aceptación vigentes**. De esos criterios,
-**22 se ejecutaron** en el módulo de autenticación —17 `OK`, 3 con defecto y 2 `FALTA`— y los otros
+**22 se ejecutaron** en el módulo de autenticación —20 `OK` y 2 `FALTA`— y los otros
 **263** están especificados y sin ejecutar. Ninguna pregunta de negocio queda abierta: las **51** que
 hubo están respondidas en §8.2 de `00-contexto-negocio.md`.
 
@@ -82,8 +82,8 @@ Un criterio se marca solo cuando su test corre, nunca por lectura del código.
 
 | Estado | Significado | Criterios |
 |--------|-------------|-----------|
-| `OK` | La implementación cumple la regla y el test que la verifica pasa | 17 |
-| `GAP` | La implementación contradice la regla. Tiene un defecto `DEF-*` abierto | 3 |
+| `OK` | La implementación cumple la regla y el test que la verifica pasa | 20 |
+| `GAP` | La implementación contradice la regla. Tiene un defecto `DEF-*` abierto | 0 |
 | `FALTA` | El test corrió y la implementación no existe: trabajo pendiente, no defecto | 2 |
 | Sin ejecutar | El criterio está especificado y todavía no tiene test que lo corra | 262 |
 | `Derivada` | Se desprende de una regla confirmada, pero **ninguna regla afirma el caso**. No se implementa | 1 |
@@ -105,7 +105,7 @@ Los conteos salen de recorrer los documentos. Un criterio retirado conserva su n
 | # | Módulo | Archivo | Historias | Criterios | Estado |
 |---|--------|---------|-----------|-----------|--------|
 | 00 | Contexto de negocio y modelo de reservas | [`00-contexto-negocio.md`](00-contexto-negocio.md) | — | — | **Decidido** — 126 reglas y las 51 preguntas respondidas |
-| 01 | Autenticación y sesión | [`01-autenticacion.md`](01-autenticacion.md) | 5 | 22 | **Ejecutado** — 17 `OK`, 3 `GAP` y 2 `FALTA` |
+| 01 | Autenticación y sesión | [`01-autenticacion.md`](01-autenticacion.md) | 5 | 22 | **Ejecutado** — 20 `OK` y 2 `FALTA` |
 | 02 | Usuarios e instructores | [`02-usuarios.md`](02-usuarios.md) | 6 | 23 | **Especificado** — sin ejecutar |
 | 03 | Ambientes | [`03-ambientes.md`](03-ambientes.md) | 4 | 10 | **Especificado** — sin ejecutar |
 | 04 | Ítems y componentes | [`04-items.md`](04-items.md) | 6 | 27 | **Especificado** — 1 criterio `Derivada` no implementable |
@@ -119,7 +119,7 @@ Los conteos salen de recorrer los documentos. Un criterio retirado conserva su n
 | 12 | Paneles de inicio | [`12-paneles.md`](12-paneles.md) | 2 | 7 | **Especificado** — sin ejecutar; 1 criterio retirado |
 
 **Totales:** **59 historias** y **285 criterios vigentes** en los once módulos especificados.
-**22 están ejecutados** —17 `OK`, 3 `GAP` y 2 `FALTA`—, **263 sin ejecutar** —de ellos uno es `Derivada` y no se
+**22 están ejecutados** —20 `OK` y 2 `FALTA`—, **263 sin ejecutar** —de ellos uno es `Derivada` y no se
 implementa— y **ninguno está en `OPEN`**. El módulo 12 conserva **8** criterios identificados, de los
 cuales **7** están vigentes.
 
@@ -174,8 +174,8 @@ docker compose exec api sh -c 'export DATABASE_URL="$DATABASE_URL_TEST" && npx p
 
 ## 10. Deuda conocida
 
-- **Tres defectos de autenticación**, `DEF-AUTH-004` a `DEF-AUTH-006`, con sus criterios en `GAP`, en
-  [`01-autenticacion.md`](01-autenticacion.md).
+- **Sin criterios en `GAP` en el módulo 01**: los seis `DEF-AUTH-001` a `DEF-AUTH-006` quedaron corregidos
+  y certificados, en [`01-autenticacion.md`](01-autenticacion.md).
 - **Dos criterios del módulo 01 quedaron en `FALTA`**: `AC-AUTH-01-7` (límite de intentos por origen) y
   `AC-AUTH-02-6` (duración de la sesión: 8 horas absolutas desde el inicio de sesión).
 - **Un criterio que ninguna regla afirma**: `AC-ITE-05-2` (módulo 04), `Derivada`, no implementable.

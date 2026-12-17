@@ -8,7 +8,7 @@ Este módulo resuelve el acceso al sistema: comprobar la identidad de quien inic
 
 Lo usan **ambos actores**: el administrador para llegar a la escritura del padrón y del inventario, y el instructor para solicitar, recoger y devolver equipos. En la práctica este módulo, y no otro, decide cuánto dura una sesión (15 minutos el acceso y 8 horas el refresco), cuándo se rechaza un intento de inicio y cuándo una sesión deja de servir.
 
-Si el módulo falla, el sistema permite confirmar qué correos existen, seguir usando una credencial capturada después de cerrar sesión o entrar con una cuenta desactivada. Sobre el inventario real del Ambiente 104 (`RN-CTX-01`) esas son brechas de producción, no defectos cosméticos. Estado hoy: **17 criterios `OK`, 3 `GAP`** con sus defectos `DEF-AUTH-004` a `DEF-AUTH-006` y **2 `FALTA`** (`AC-AUTH-01-7` y `AC-AUTH-02-6`, pendientes de implementación).
+Si el módulo falla, el sistema permite confirmar qué correos existen, seguir usando una credencial capturada después de cerrar sesión o entrar con una cuenta desactivada. Sobre el inventario real del Ambiente 104 (`RN-CTX-01`) esas son brechas de producción, no defectos cosméticos. Estado hoy: **20 criterios `OK`** y **2 `FALTA`** (`AC-AUTH-01-7` y `AC-AUTH-02-6`, pendientes de implementación); ningún criterio en `GAP`.
 
 ## Alcance
 
@@ -273,7 +273,7 @@ El mecanismo es un identificador de sesión por usuario que se incrementa al cer
 **Como** instructor o administrador con una sesión iniciada **quiero** obtener mis propios datos **para** mostrarlos en la interfaz y saber con qué rol estoy trabajando.
 
 **Prioridad:** media — es cómo la interfaz sabe con qué rol se está trabajando; no bloquea la operación.
-**Estado:** implementada en parte — 2 `OK`, 3 `GAP` (`DEF-AUTH-004`, `DEF-AUTH-005`, `DEF-AUTH-006`).
+**Estado:** 5 `OK`.
 
 #### AC-AUTH-04-1 — Contrato idéntico al del inicio de sesión
 
@@ -285,7 +285,7 @@ El mecanismo es un identificador de sesión por usuario que se incrementa al cer
 - los datos del usuario están en el mismo lugar del cuerpo que en la respuesta de inicio de sesión;
 - el cuerpo **no** contiene la contraseña ni su hash.
 
-El cliente no puede tener una ruta de lectura para `login` y otra para `me`. El criterio no fija el nombre del campo contenedor: exige que sea el mismo en las dos respuestas. Hoy no lo es —`login` anida el usuario en `data.user` y `me` lo coloca directamente en `data`—, y los tests existentes fijan esa inconsistencia (`DEF-AUTH-004`).
+El cliente no puede tener una ruta de lectura para `login` y otra para `me`. El criterio no fija el nombre del campo contenedor: exige que sea el mismo en las dos respuestas. Corregido en #88 (`DEF-AUTH-004`): `login` y `me` entregan el usuario en `data.user`.
 
 #### AC-AUTH-04-2 — Sin token
 
@@ -311,7 +311,7 @@ Es la misma verificación de `AC-AUTH-02-3` aplicada al token de acceso.
 | Estado | `401` |
 | Código | `TOKEN_EXPIRED`, que distingue «renovar la sesión» de «credenciales inválidas» |
 
-El cliente necesita esa distinción para decidir si renueva, porque un vencimiento normal no es un motivo para expulsar al usuario. Hoy el token vencido cae en el mismo caso que el falsificado y responde `UNAUTHORIZED` con «Token inválido o expirado» (`DEF-AUTH-005`).
+El cliente necesita esa distinción para decidir si renueva, porque un vencimiento normal no es un motivo para expulsar al usuario. Corregido en #88 (`DEF-AUTH-005`): el token vencido responde `401 TOKEN_EXPIRED`.
 
 #### AC-AUTH-04-5 — Cuenta desactivada con token vigente
 
@@ -319,7 +319,7 @@ El cliente necesita esa distinción para decidir si renueva, porque un vencimien
 **Cuando** consulta `GET /api/auth/me` con ese token.
 **Entonces** la respuesta es `401`.
 
-La ventana de 15 minutos hasta el vencimiento del token no es aceptable: en ese tiempo el usuario desactivado sigue consultando datos del sistema. El criterio no fija cómo se verifica el estado de la cuenta. Hoy solo se comprueba que el usuario exista y la autenticación confía en el contenido del token sin consultar la base, así que desactivar una cuenta **no le corta el acceso** hasta que venza su token de acceso, y su rol también queda congelado (`DEF-AUTH-006`).
+La ventana de 15 minutos hasta el vencimiento del token no es aceptable: en ese tiempo el usuario desactivado sigue consultando datos del sistema. El criterio no fija cómo se verifica el estado de la cuenta. Corregido en #88 (`DEF-AUTH-006`): la autenticación consulta la cuenta en cada petición y una cuenta desactivada recibe `401` de inmediato.
 
 ### US-AUTH-05 — Impedir que un instructor ejecute acciones administrativas
 
@@ -367,7 +367,7 @@ Ninguna regla fija el mensaje ni la forma del cuerpo; el endpoint concreto con e
 | Renovación después de las 8 horas del inicio de sesión | 401 | No lo fija ninguna regla | No lo fija ninguna regla; sin cookie nueva |
 | Perfil sin cabecera `Authorization` | 401 | No lo fija ninguna regla (hoy `UNAUTHORIZED`) | El cuerpo no revela ningún dato del usuario |
 | Perfil con token firmado con otra clave | 401 | No lo fija ninguna regla | No lo fija ninguna regla |
-| Perfil con token vencido | 401 | `TOKEN_EXPIRED` | Debe distinguir «renovar la sesión» de «credenciales inválidas». Hoy: `UNAUTHORIZED` / «Token inválido o expirado» (`DEF-AUTH-005`) |
+| Perfil con token vencido | 401 | `TOKEN_EXPIRED` | Debe distinguir «renovar la sesión» de «credenciales inválidas» |
 | Perfil de una cuenta desactivada con token vigente | 401 | No lo fija ninguna regla | No lo fija ninguna regla |
 | Escritura administrativa con sesión de instructor | 403 | `FORBIDDEN` | No lo fija ninguna regla; sin efectos |
 | Endpoint protegido sin token | 401 | `UNAUTHORIZED` | No lo fija ninguna regla; sin efectos sobre datos |
@@ -427,15 +427,15 @@ Un criterio se marca `OK` o `GAP` **solo** cuando su test corre, nunca por lectu
 | `AC-AUTH-02-6` | `RN-AUTH-07` | `FALTA` |
 | `AC-AUTH-03-1` | `RN-AUTH-01` | `OK` |
 | `AC-AUTH-03-2` | `RN-AUTH-04` | `OK` |
-| `AC-AUTH-04-1` | `Estándar` | `GAP` — `DEF-AUTH-004` |
+| `AC-AUTH-04-1` | `Estándar` | `OK` |
 | `AC-AUTH-04-2` | `Estándar` | `OK` |
 | `AC-AUTH-04-3` | `Estándar` | `OK` |
-| `AC-AUTH-04-4` | `Estándar` | `GAP` — `DEF-AUTH-005` |
-| `AC-AUTH-04-5` | `RN-USR-05` | `GAP` — `DEF-AUTH-006` |
+| `AC-AUTH-04-4` | `Estándar` | `OK` |
+| `AC-AUTH-04-5` | `RN-USR-05` | `OK` |
 | `AC-AUTH-05-1` | `RN-CTX-05` | `OK` |
 | `AC-AUTH-05-2` | `Estándar` | `OK` |
 
-Totales: **22 criterios, 17 `OK`, 3 `GAP` y 2 `FALTA`**. Los dos `FALTA` —trabajo pendiente de implementación, no defecto— son `AC-AUTH-01-7` (no existe limitador de intentos) y `AC-AUTH-02-6` (el refresco vive 7 días en lugar de 8 horas).
+Totales: **22 criterios, 20 `OK` y 2 `FALTA`**. Los dos `FALTA` —trabajo pendiente de implementación, no defecto— son `AC-AUTH-01-7` (no existe limitador de intentos) y `AC-AUTH-02-6` (el refresco vive 7 días en lugar de 8 horas).
 
 ### Defectos
 
