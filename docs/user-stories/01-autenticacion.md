@@ -8,7 +8,7 @@ Este módulo resuelve el acceso al sistema: comprobar la identidad de quien inic
 
 Lo usan **ambos actores**: el administrador para llegar a la escritura del padrón y del inventario, y el instructor para solicitar, recoger y devolver equipos. En la práctica este módulo, y no otro, decide cuánto dura una sesión (15 minutos el acceso y 8 horas el refresco), cuándo se rechaza un intento de inicio y cuándo una sesión deja de servir.
 
-Si el módulo falla, el sistema permite confirmar qué correos existen, seguir usando una credencial capturada después de cerrar sesión o entrar con una cuenta desactivada. Sobre el inventario real del Ambiente 104 (`RN-CTX-01`) esas son brechas de producción, no defectos cosméticos. Estado hoy: **15 criterios `OK`, 5 `GAP`** con sus defectos `DEF-AUTH-002` a `DEF-AUTH-006`, **1 `FALTA`** (`AC-AUTH-01-7`, pendiente de implementación) y **1 sin ejecutar**.
+Si el módulo falla, el sistema permite confirmar qué correos existen, seguir usando una credencial capturada después de cerrar sesión o entrar con una cuenta desactivada. Sobre el inventario real del Ambiente 104 (`RN-CTX-01`) esas son brechas de producción, no defectos cosméticos. Estado hoy: **16 criterios `OK`, 4 `GAP`** con sus defectos `DEF-AUTH-003` a `DEF-AUTH-006` y **2 `FALTA`** (`AC-AUTH-01-7` y `AC-AUTH-02-6`, pendientes de implementación).
 
 ## Alcance
 
@@ -181,7 +181,7 @@ Ninguna cuenta queda bloqueada en ningún escenario. Que el sexto intento lleve 
 **Como** instructor o administrador con una sesión iniciada **quiero** obtener un token de acceso nuevo cuando el mío vence **para** seguir trabajando sin escribir mi contraseña otra vez.
 
 **Prioridad:** alta — sin renovación, el usuario tendría que escribir la contraseña otra vez cada 15 minutos de trabajo.
-**Estado:** implementada en su mayoría — 4 `OK`, 1 `GAP` (`DEF-AUTH-002`); `AC-AUTH-02-6` está sin ejecutar.
+**Estado:** 5 `OK`; `AC-AUTH-02-6` queda en `FALTA` (el refresco vive 7 días en lugar de 8 horas y no es absoluto desde el inicio de sesión).
 
 La renovación existe porque las dos credenciales duran distinto: la que viaja en cada petición caduca rápido y la larga solo sirve para emitir un acceso nuevo. La renovación es además el único punto donde el sistema vuelve a mirar el estado de la cuenta (`RN-USR-05`).
 
@@ -223,7 +223,7 @@ Sin la segunda mitad, un rechazo podría reemitir la credencial y dejar la sesi�
 **Cuando** se envía `POST /api/auth/refresh` con un cuerpo cuyo token es un número.
 **Entonces** la respuesta es `400 VALIDATION_ERROR` y **no** se intenta verificar la firma.
 
-«Tu petición está mal formada» no es «tu sesión es inválida y hay que volver a entrar». Hoy `/refresh` no valida el esquema: el valor llega a la verificación del token y responde `401 INVALID_TOKEN`. El esquema de validación existe en el código y nunca se usa (`DEF-AUTH-002`).
+«Tu petición está mal formada» no es «tu sesión es inválida y hay que volver a entrar». Corregido en #88 (`DEF-AUTH-002`): el valor numérico responde `400 VALIDATION_ERROR` sin llegar a verificar la firma.
 
 #### AC-AUTH-02-6 — La sesión dura una jornada: 8 horas de refresco y 15 minutos de acceso
 
@@ -241,7 +241,7 @@ El plazo de 15 minutos del token de acceso no tiene escenario propio: lo que el 
 
 El plazo es **absoluto desde el inicio de sesión**: renovar el token de acceso no corre la fecha de corte. Sin el tercer escenario, una implementación deslizante —que reemite un refresco de 8 horas en cada renovación— pasaría los dos primeros y la sesión podría durar indefinidamente en una máquina compartida del taller. La verificación puede leer el vencimiento del token emitido o adelantar el reloj del servidor: las dos observan lo mismo.
 
-Hoy el acceso vive 15 minutos (coincide con la regla) y el refresco vive **7 días**: es la deuda de este criterio, sin resultado observado todavía.
+El acceso vive 15 minutos (coincide con la regla) y el refresco vive **7 días** en lugar de las 8 horas absolutas: al ejecutarse, el criterio queda en `FALTA`.
 
 ### US-AUTH-03 — Cerrar la sesión
 
@@ -363,7 +363,7 @@ Ninguna regla fija el mensaje ni la forma del cuerpo; el endpoint concreto con e
 | Renovación sin credencial | 400 | `MISSING_TOKEN` | No lo fija ninguna regla |
 | Renovación con token firmado con otra clave o vencido | 401 | `INVALID_TOKEN` | No lo fija ninguna regla |
 | Renovación de una cuenta desactivada | 401 | No lo fija ninguna regla | No lo fija ninguna regla; sin cookie nueva |
-| Renovación con token de tipo incorrecto | 400 | `VALIDATION_ERROR` | No lo fija ninguna regla. Hoy: 401 `INVALID_TOKEN` (`DEF-AUTH-002`) |
+| Renovación con token de tipo incorrecto | 400 | `VALIDATION_ERROR` | No lo fija ninguna regla |
 | Renovación después de las 8 horas del inicio de sesión | 401 | No lo fija ninguna regla | No lo fija ninguna regla; sin cookie nueva |
 | Perfil sin cabecera `Authorization` | 401 | No lo fija ninguna regla (hoy `UNAUTHORIZED`) | El cuerpo no revela ningún dato del usuario |
 | Perfil con token firmado con otra clave | 401 | No lo fija ninguna regla | No lo fija ninguna regla |
@@ -423,8 +423,8 @@ Un criterio se marca `OK` o `GAP` **solo** cuando su test corre, nunca por lectu
 | `AC-AUTH-02-2` | `Estándar` | `OK` |
 | `AC-AUTH-02-3` | `Estándar` | `OK` |
 | `AC-AUTH-02-4` | `RN-USR-05` | `OK` |
-| `AC-AUTH-02-5` | `Estándar` | `GAP` — `DEF-AUTH-002` |
-| `AC-AUTH-02-6` | `RN-AUTH-07` | Sin ejecutar |
+| `AC-AUTH-02-5` | `Estándar` | `OK` |
+| `AC-AUTH-02-6` | `RN-AUTH-07` | `FALTA` |
 | `AC-AUTH-03-1` | `RN-AUTH-01` | `OK` |
 | `AC-AUTH-03-2` | `RN-AUTH-04` | `GAP` — `DEF-AUTH-003` |
 | `AC-AUTH-04-1` | `Estándar` | `GAP` — `DEF-AUTH-004` |
@@ -435,7 +435,7 @@ Un criterio se marca `OK` o `GAP` **solo** cuando su test corre, nunca por lectu
 | `AC-AUTH-05-1` | `RN-CTX-05` | `OK` |
 | `AC-AUTH-05-2` | `Estándar` | `OK` |
 
-Totales: **22 criterios, 15 `OK`, 5 `GAP`, 1 `FALTA` y 1 sin ejecutar**. `AC-AUTH-01-7` quedó en `FALTA` —trabajo pendiente de implementación, no defecto— al ejecutarse: no existe limitador de intentos; `AC-AUTH-02-6` sigue sin ejecutar: el refresco vive 7 días en lugar de 8 horas.
+Totales: **22 criterios, 16 `OK`, 4 `GAP` y 2 `FALTA`**. Los dos `FALTA` —trabajo pendiente de implementación, no defecto— son `AC-AUTH-01-7` (no existe limitador de intentos) y `AC-AUTH-02-6` (el refresco vive 7 días en lugar de 8 horas).
 
 ### Defectos
 
