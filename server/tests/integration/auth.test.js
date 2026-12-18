@@ -461,55 +461,52 @@ describe('Auth endpoints', () => {
 
     // FALTA: hoy el token de refresco vive 7 días (JWT_REFRESH_EXPIRES_IN) en lugar de
     // 8 horas absolutas desde el inicio de sesión. El test describe el comportamiento correcto.
-    it.failing(
-      'AC-AUTH-02-6 — renueva dentro de las 8 horas y rechaza pasadas las 8 horas desde el inicio de sesión, sin extender la sesión con el uso',
-      async () => {
-        const login = await request(app).post('/api/auth/login').send({
-          email: 'admin@sena.edu.co',
-          password: 'AdminSENA2024',
-        });
-        expect(login.status).toBe(200);
-        const cookieLogin = obtenerCookieRefresco(login).split(';')[0];
+    it('AC-AUTH-02-6 — renueva dentro de las 8 horas y rechaza pasadas las 8 horas desde el inicio de sesión, sin extender la sesión con el uso', async () => {
+      const login = await request(app).post('/api/auth/login').send({
+        email: 'admin@sena.edu.co',
+        password: 'AdminSENA2024',
+      });
+      expect(login.status).toBe(200);
+      const cookieLogin = obtenerCookieRefresco(login).split(';')[0];
 
-        // Renovar dentro del plazo: menos de 8 horas desde el inicio de sesión.
-        jest.setSystemTime(new Date('2026-01-01T09:00:00.000Z')); // 1 h después del login
-        const primeraRenovacion = await request(app)
-          .post('/api/auth/refresh')
-          .set('Cookie', cookieLogin)
-          .send();
-        expect(primeraRenovacion.status).toBe(200);
-        expect(typeof primeraRenovacion.body.data.accessToken).toBe('string');
-        expect(primeraRenovacion.body.data.accessToken.length).toBeGreaterThan(0);
-        const cookiePrimera = obtenerCookieRefresco(primeraRenovacion);
-        expect(cookiePrimera).toBeDefined();
+      // Renovar dentro del plazo: menos de 8 horas desde el inicio de sesión.
+      jest.setSystemTime(new Date('2026-01-01T09:00:00.000Z')); // 1 h después del login
+      const primeraRenovacion = await request(app)
+        .post('/api/auth/refresh')
+        .set('Cookie', cookieLogin)
+        .send();
+      expect(primeraRenovacion.status).toBe(200);
+      expect(typeof primeraRenovacion.body.data.accessToken).toBe('string');
+      expect(primeraRenovacion.body.data.accessToken.length).toBeGreaterThan(0);
+      const cookiePrimera = obtenerCookieRefresco(primeraRenovacion);
+      expect(cookiePrimera).toBeDefined();
 
-        // El uso no extiende la sesión: renovaciones dentro de la jornada y luego,
-        // justo después de las 8 horas desde el inicio de sesión, hay que volver a entrar.
-        jest.setSystemTime(new Date('2026-01-01T12:00:00.000Z')); // 4 h después del login
-        const segundaRenovacion = await request(app)
-          .post('/api/auth/refresh')
-          .set('Cookie', cookiePrimera.split(';')[0])
-          .send();
-        expect(segundaRenovacion.status).toBe(200);
-        const cookieSegunda = obtenerCookieRefresco(segundaRenovacion);
-        expect(cookieSegunda).toBeDefined();
+      // El uso no extiende la sesión: renovaciones dentro de la jornada y luego,
+      // justo después de las 8 horas desde el inicio de sesión, hay que volver a entrar.
+      jest.setSystemTime(new Date('2026-01-01T12:00:00.000Z')); // 4 h después del login
+      const segundaRenovacion = await request(app)
+        .post('/api/auth/refresh')
+        .set('Cookie', cookiePrimera.split(';')[0])
+        .send();
+      expect(segundaRenovacion.status).toBe(200);
+      const cookieSegunda = obtenerCookieRefresco(segundaRenovacion);
+      expect(cookieSegunda).toBeDefined();
 
-        jest.setSystemTime(new Date('2026-01-01T15:00:00.000Z')); // 7 h después del login
-        const terceraRenovacion = await request(app)
-          .post('/api/auth/refresh')
-          .set('Cookie', cookieSegunda.split(';')[0])
-          .send();
-        expect(terceraRenovacion.status).toBe(200);
+      jest.setSystemTime(new Date('2026-01-01T15:00:00.000Z')); // 7 h después del login
+      const terceraRenovacion = await request(app)
+        .post('/api/auth/refresh')
+        .set('Cookie', cookieSegunda.split(';')[0])
+        .send();
+      expect(terceraRenovacion.status).toBe(200);
 
-        jest.setSystemTime(new Date('2026-01-01T16:01:00.000Z')); // 8 h 1 min después del login
-        const trasLasOchoHoras = await request(app)
-          .post('/api/auth/refresh')
-          .set('Cookie', obtenerCookieRefresco(terceraRenovacion).split(';')[0])
-          .send();
-        expect(trasLasOchoHoras.status).toBe(401);
-        expect(trasLasOchoHoras.headers['set-cookie']).toBeUndefined();
-      }
-    );
+      jest.setSystemTime(new Date('2026-01-01T16:01:00.000Z')); // 8 h 1 min después del login
+      const trasLasOchoHoras = await request(app)
+        .post('/api/auth/refresh')
+        .set('Cookie', obtenerCookieRefresco(terceraRenovacion).split(';')[0])
+        .send();
+      expect(trasLasOchoHoras.status).toBe(401);
+      expect(trasLasOchoHoras.headers['set-cookie']).toBeUndefined();
+    });
   });
 
   describe('AC-AUTH-04-1 — Contrato idéntico al del inicio de sesión', () => {
