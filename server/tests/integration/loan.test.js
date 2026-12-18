@@ -829,7 +829,7 @@ describe('Módulo 07 — Préstamos y devoluciones (US-PRE-01/02)', () => {
 
       const stored = await prismaTest.inventoryUnit.findUnique({ where: { id: unit.id } });
       expect(stored.status).toBe('AVAILABLE');
-      expect(stored.physicalState).toBe('REGULAR');
+      expect(stored.physicalState).toBe('CON_FALLA');
     });
   });
 
