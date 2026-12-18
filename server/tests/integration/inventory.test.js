@@ -428,7 +428,7 @@ describe('Inventory endpoints', () => {
           itemId: item.id,
           serialNumber: 'LAPTOP-001-099',
           status: 'AVAILABLE',
-          physicalState: 'GOOD',
+          physicalState: 'OPERATIVO',
         },
       });
 
