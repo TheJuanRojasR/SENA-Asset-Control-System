@@ -8,6 +8,7 @@ const defaultSelect = {
   parentUnitId: true,
   status: true,
   physicalState: true,
+  ownership: true,
   notes: true,
   createdAt: true,
   updatedAt: true,
@@ -40,6 +41,14 @@ const defaultSelect = {
     },
   },
 };
+
+const ACTIVE_COMMITMENT_STATUSES = [
+  'PENDING',
+  'APPROVED',
+  'PACKED',
+  'DELIVERED',
+  'PARTIALLY_DELIVERED',
+];
 
 export const inventoryRepository = {
   async findById(id) {
@@ -206,6 +215,71 @@ export const inventoryRepository = {
       where: { id: unitId },
       data: { parentUnitId },
       select: defaultSelect,
+    });
+  },
+
+  /** Compromisos vigentes (requestIds) por unidad para distinguir salida del conjunto vs pieza suelta. */
+  async findActiveCommitmentRequestIds(unitIds) {
+    if (!unitIds.length) return new Map();
+    const rows = await prisma.requestItemUnit.findMany({
+      where: {
+        inventoryUnitId: { in: unitIds },
+        returnedAt: null,
+        lostAt: null,
+        requestItem: {
+          request: { status: { in: ACTIVE_COMMITMENT_STATUSES } },
+        },
+      },
+      select: {
+        inventoryUnitId: true,
+        requestItem: { select: { requestId: true } },
+      },
+    });
+    const byUnit = new Map();
+    for (const row of rows) {
+      const set = byUnit.get(row.inventoryUnitId) || new Set();
+      set.add(row.requestItem.requestId);
+      byUnit.set(row.inventoryUnitId, set);
+    }
+    return byUnit;
+  },
+
+  /** RN-INV-10: quién tiene la pieza que salió suelta (compromiso activo de una pieza). */
+  async findLooseCommitment(parentUnitId, childItemId, excludeRequestIds = []) {
+    return prisma.requestItemUnit.findFirst({
+      where: {
+        inventoryUnit: { parentUnitId, itemId: childItemId },
+        returnedAt: null,
+        lostAt: null,
+        requestItem: {
+          ...(excludeRequestIds.length ? { requestId: { notIn: excludeRequestIds } } : {}),
+          request: { status: { in: ACTIVE_COMMITMENT_STATUSES } },
+        },
+      },
+      include: {
+        requestItem: {
+          include: {
+            request: {
+              include: { requester: { select: { id: true, fullName: true, email: true } } },
+            },
+          },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+  },
+
+  /** Unidades activas de elementos compuestos (para la lista de conjuntos incompletos). */
+  async findAllAssemblyUnits() {
+    return prisma.inventoryUnit.findMany({
+      where: {
+        item: { components: { some: {} } },
+        declaredLost: false,
+        status: { not: 'DISPOSED' },
+        physicalState: { not: 'DADO_DE_BAJA' },
+      },
+      select: defaultSelect,
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
   },
 
