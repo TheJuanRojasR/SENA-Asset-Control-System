@@ -332,7 +332,8 @@ describe('Inventory endpoints', () => {
 
       const response = await request(app)
         .delete(`/api/inventory/${unit.id}`)
-        .set('Authorization', authHeader(admin));
+        .set('Authorization', authHeader(admin))
+        .send({ reason: 'Daño irreparable' });
 
       expect(response.status).toBe(200);
       expect(response.body.data.unit.status).toBe('DISPOSED');
@@ -419,10 +420,33 @@ describe('Inventory endpoints', () => {
 
       const response = await request(app)
         .delete(`/api/inventory/${unit.id}`)
-        .set('Authorization', authHeader(admin));
+        .set('Authorization', authHeader(admin))
+        .send({ reason: 'Daño irreparable' });
 
       expect(response.status).toBe(409);
       expect(response.body.success).toBe(false);
+    });
+
+    it('debe rechazar dar de baja una unidad sin motivo (RN-INV-17)', async () => {
+      const unit = await prismaTest.inventoryUnit.create({
+        data: {
+          itemId: item.id,
+          serialNumber: 'LAPTOP-001-099',
+          status: 'AVAILABLE',
+          physicalState: 'GOOD',
+        },
+      });
+
+      const response = await request(app)
+        .delete(`/api/inventory/${unit.id}`)
+        .set('Authorization', authHeader(admin))
+        .send({});
+
+      expect(response.status).toBe(400);
+      expect(response.body.success).toBe(false);
+
+      const stored = await prismaTest.inventoryUnit.findUnique({ where: { id: unit.id } });
+      expect(stored.status).toBe('AVAILABLE');
     });
   });
 
