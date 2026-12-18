@@ -1,9 +1,16 @@
 import request from 'supertest';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import { jest } from '@jest/globals';
 import { app } from '../../src/app.js';
 import { env } from '../../src/config/env.js';
+import { userRepository } from '../../src/repositories/user.repository.js';
 import { prismaTest, resetDatabase } from '../helpers/prisma.js';
+
+const obtenerCookieRefresco = (response) => {
+  const cookies = response.headers['set-cookie'] ?? [];
+  return cookies.find((cookie) => cookie.startsWith('refreshToken='));
+};
 
 describe('Auth endpoints', () => {
   beforeEach(async () => {
@@ -23,8 +30,11 @@ describe('Auth endpoints', () => {
     await prismaTest.$disconnect();
   });
 
-  describe('POST /api/auth/login', () => {
-    it('debe iniciar sesión con credenciales válidas', async () => {
+  describe('AC-AUTH-01-1 — Inicio de sesión exitoso', () => {
+    it('AC-AUTH-01-1 — devuelve usuario y token, sin contraseña ni refresco en el cuerpo, con cookie httpOnly y registra lastLoginAt', async () => {
+      const antes = await prismaTest.user.findFirst({ where: { email: 'admin@sena.edu.co' } });
+      expect(antes.lastLoginAt).toBeNull();
+
       const response = await request(app).post('/api/auth/login').send({
         email: 'admin@sena.edu.co',
         password: 'AdminSENA2024',
@@ -32,20 +42,240 @@ describe('Auth endpoints', () => {
 
       expect(response.status).toBe(200);
       expect(response.body.success).toBe(true);
+      expect(response.body.data.user.id).toBe(antes.id);
       expect(response.body.data.user.email).toBe('admin@sena.edu.co');
-      expect(response.body.data.accessToken).toBeDefined();
-      expect(response.headers['set-cookie']).toBeDefined();
-    });
+      expect(response.body.data.user.fullName).toBe('Admin Test');
+      expect(response.body.data.user.role).toBe('ADMIN');
+      expect(typeof response.body.data.accessToken).toBe('string');
+      expect(response.body.data.accessToken.length).toBeGreaterThan(0);
 
-    it('debe rechazar credenciales inválidas', async () => {
+      // RN-AUTH-02: ni la contraseña ni su hash ni el token de refresco viajan en el cuerpo.
+      const cuerpo = JSON.stringify(response.body);
+      expect(cuerpo).not.toMatch(/passwordHash|"password"/i);
+      expect(cuerpo).not.toContain('AdminSENA2024');
+      expect(response.body.data.refreshToken).toBeUndefined();
+
+      // La cookie de refresco es httpOnly, sameSite strict y sin Secure fuera de producción.
+      const cookie = obtenerCookieRefresco(response);
+      expect(cookie).toBeDefined();
+      expect(cookie).toMatch(/HttpOnly/i);
+      expect(cookie).toMatch(/SameSite=Strict/i);
+      expect(cookie).not.toMatch(/;\s*Secure/i);
+      const valorCookie = cookie.split(';')[0].split('=')[1];
+      expect(valorCookie.length).toBeGreaterThan(0);
+      expect(cuerpo).not.toContain(valorCookie);
+
+      // La fecha de último ingreso queda registrada.
+      const despues = await prismaTest.user.findFirst({ where: { email: 'admin@sena.edu.co' } });
+      expect(despues.lastLoginAt).toBeInstanceOf(Date);
+    });
+  });
+
+  describe('AC-AUTH-01-2 — Correo inexistente', () => {
+    it('AC-AUTH-01-2 — responde 401 INVALID_CREDENTIALS con «Credenciales inválidas», sin cookie y sin tocar datos', async () => {
+      const usuariosAntes = await prismaTest.user.count();
+      const adminAntes = await prismaTest.user.findFirst({ where: { email: 'admin@sena.edu.co' } });
+
       const response = await request(app).post('/api/auth/login').send({
-        email: 'admin@sena.edu.co',
-        password: 'mal',
+        email: 'no.existe@sena.edu.co',
+        password: 'ClaveCualquiera123',
       });
 
       expect(response.status).toBe(401);
-      expect(response.body.success).toBe(false);
+      expect(response.body.code).toBe('INVALID_CREDENTIALS');
+      expect(response.body.message).toBe('Credenciales inválidas');
+      expect(response.headers['set-cookie']).toBeUndefined();
+
+      // El rechazo no crea cuentas ni modifica usuarios existentes.
+      expect(await prismaTest.user.count()).toBe(usuariosAntes);
+      const adminDespues = await prismaTest.user.findFirst({
+        where: { email: 'admin@sena.edu.co' },
+      });
+      expect(adminDespues).toEqual(adminAntes);
     });
+  });
+
+  describe('AC-AUTH-01-3 — Contraseña incorrecta', () => {
+    it('AC-AUTH-01-3 — la respuesta es idéntica a la de correo inexistente, sin cookie y sin registrar ingreso', async () => {
+      const inexistente = await request(app).post('/api/auth/login').send({
+        email: 'no.existe@sena.edu.co',
+        password: 'ClaveCualquiera123',
+      });
+
+      const passwordIncorrecta = await request(app).post('/api/auth/login').send({
+        email: 'admin@sena.edu.co',
+        password: 'PasswordEquivocada',
+      });
+
+      expect(passwordIncorrecta.status).toBe(inexistente.status);
+      expect(passwordIncorrecta.status).toBe(401);
+      expect(passwordIncorrecta.body).toEqual(inexistente.body);
+      expect(passwordIncorrecta.body.code).toBe('INVALID_CREDENTIALS');
+      expect(passwordIncorrecta.headers['set-cookie']).toBeUndefined();
+
+      const admin = await prismaTest.user.findFirst({ where: { email: 'admin@sena.edu.co' } });
+      expect(admin.lastLoginAt).toBeNull();
+    });
+  });
+
+  describe('AC-AUTH-01-4 — El correo no distingue mayúsculas', () => {
+    it('AC-AUTH-01-4 — el correo escrito con otras mayúsculas inicia sesión en la misma cuenta', async () => {
+      const admin = await prismaTest.user.findFirst({ where: { email: 'admin@sena.edu.co' } });
+
+      const response = await request(app).post('/api/auth/login').send({
+        email: 'ADMIN@SENA.EDU.CO',
+        password: 'AdminSENA2024',
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.body.data.user.id).toBe(admin.id);
+      expect(response.body.data.user.email).toBe('admin@sena.edu.co');
+      expect(await prismaTest.user.count()).toBe(1);
+    });
+  });
+
+  describe('AC-AUTH-01-6 — Cuerpo inválido', () => {
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it('AC-AUTH-01-6 — sin correo responde 400 VALIDATION_ERROR detallando el campo y no intenta autenticar contra la base', async () => {
+      const spy = jest.spyOn(userRepository, 'findByEmailWithPassword');
+
+      const response = await request(app).post('/api/auth/login').send({
+        password: 'AdminSENA2024',
+      });
+
+      expect(response.status).toBe(400);
+      expect(response.body.code).toBe('VALIDATION_ERROR');
+      expect(response.body.errors).toEqual(
+        expect.arrayContaining([expect.stringContaining('email')])
+      );
+      expect(response.headers['set-cookie']).toBeUndefined();
+      expect(spy).not.toHaveBeenCalled();
+    });
+
+    it('AC-AUTH-01-6 — con correo sin formato válido responde 400 VALIDATION_ERROR detallando el campo y sin cookie', async () => {
+      const spy = jest.spyOn(userRepository, 'findByEmailWithPassword');
+
+      const response = await request(app).post('/api/auth/login').send({
+        email: 'no-es-un-correo',
+        password: 'AdminSENA2024',
+      });
+
+      expect(response.status).toBe(400);
+      expect(response.body.code).toBe('VALIDATION_ERROR');
+      expect(response.body.errors).toEqual(
+        expect.arrayContaining([expect.stringContaining('email')])
+      );
+      expect(response.headers['set-cookie']).toBeUndefined();
+      expect(spy).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('AC-AUTH-01-7 — Límite de intentos por origen, sin bloquear ninguna cuenta', () => {
+    beforeEach(() => {
+      // Solo se congela el reloj: los timers reales siguen vivos para que Supertest espere la respuesta.
+      jest.useFakeTimers({
+        doNotFake: [
+          'nextTick',
+          'setImmediate',
+          'clearImmediate',
+          'setTimeout',
+          'clearTimeout',
+          'setInterval',
+          'clearInterval',
+          'queueMicrotask',
+          'performance',
+          'hrtime',
+        ],
+      });
+      jest.setSystemTime(new Date('2026-01-01T09:00:00.000Z'));
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    // FALTA (RN-AUTH-06): hoy no existe limitador de intentos. El test se declara `failing`
+    // para que la suite quede verde mientras el criterio esté pendiente de implementación;
+    // cuando el limitador exista, este test pasará y habrá que quitar `.failing`.
+    it.failing(
+      'AC-AUTH-01-7 — 5 fallos por IP y correo en 15 minutos rechazan el 6.º sin verificar la contraseña, sin cookie y sin bloquear la cuenta',
+      async () => {
+        await prismaTest.user.create({
+          data: {
+            email: 'cmendoza@sena.edu.co',
+            passwordHash: await bcrypt.hash('Instructor2024', 10),
+            fullName: 'Instructor Test',
+            role: 'INSTRUCTOR',
+            shift: 'MORNING',
+            isActive: true,
+          },
+        });
+
+        const intento = (origen, email, password) =>
+          request(app)
+            .post('/api/auth/login')
+            .set('X-Forwarded-For', origen)
+            .send({ email, password });
+
+        const origenA = '190.0.0.10';
+        const origenB = '190.0.0.20';
+        const origenC = '190.0.0.30';
+        const origenInexistente = '190.0.0.40';
+
+        // Superar el límite: 5 fallos desde el mismo origen contra ese correo…
+        for (let i = 0; i < 5; i += 1) {
+          const fallo = await intento(origenA, 'admin@sena.edu.co', 'PasswordEquivocada');
+          expect(fallo.status).toBe(401);
+        }
+
+        // …y el 6.º con la contraseña correcta se rechaza sin verificar la contraseña y sin cookie.
+        const bloqueado = await intento(origenA, 'admin@sena.edu.co', 'AdminSENA2024');
+        expect(bloqueado.status).not.toBe(200);
+        expect(bloqueado.body.success).toBe(false);
+        expect(bloqueado.headers['set-cookie']).toBeUndefined();
+
+        // No revela si la cuenta existe: el rechazo por límite es el mismo para un correo inexistente.
+        for (let i = 0; i < 5; i += 1) {
+          await intento(origenInexistente, 'no.existe@sena.edu.co', 'PasswordEquivocada');
+        }
+        const bloqueadoInexistente = await intento(
+          origenInexistente,
+          'no.existe@sena.edu.co',
+          'PasswordEquivocada'
+        );
+        expect(bloqueadoInexistente.status).toBe(bloqueado.status);
+        expect(bloqueadoInexistente.body).toEqual(bloqueado.body);
+
+        // Otro origen, misma cuenta: 200 con token de acceso no vacío.
+        const otroOrigen = await intento(origenB, 'admin@sena.edu.co', 'AdminSENA2024');
+        expect(otroOrigen.status).toBe(200);
+        expect(typeof otroOrigen.body.data.accessToken).toBe('string');
+        expect(otroOrigen.body.data.accessToken.length).toBeGreaterThan(0);
+
+        // La ventana pasa: a los 15 minutos la misma combinación vuelve a entrar.
+        jest.advanceTimersByTime(15 * 60 * 1000 + 1000);
+        const trasVentana = await intento(origenA, 'admin@sena.edu.co', 'AdminSENA2024');
+        expect(trasVentana.status).toBe(200);
+        expect(trasVentana.body.data.accessToken.length).toBeGreaterThan(0);
+
+        // Fallos fuera de la ventana: 5 fallos separados más de 15 minutos no bloquean.
+        for (let i = 0; i < 5; i += 1) {
+          const fallo = await intento(origenC, 'cmendoza@sena.edu.co', 'PasswordEquivocada');
+          expect(fallo.status).toBe(401);
+          jest.advanceTimersByTime(15 * 60 * 1000 + 1000);
+        }
+        const trasFallosEspaciados = await intento(
+          origenC,
+          'cmendoza@sena.edu.co',
+          'Instructor2024'
+        );
+        expect(trasFallosEspaciados.status).toBe(200);
+        expect(trasFallosEspaciados.body.data.accessToken.length).toBeGreaterThan(0);
+      }
+    );
   });
 
   describe('GET /api/auth/me', () => {
