@@ -8,7 +8,7 @@ Este módulo resuelve el acceso al sistema: comprobar la identidad de quien inic
 
 Lo usan **ambos actores**: el administrador para llegar a la escritura del padrón y del inventario, y el instructor para solicitar, recoger y devolver equipos. En la práctica este módulo, y no otro, decide cuánto dura una sesión (15 minutos el acceso y 8 horas el refresco), cuándo se rechaza un intento de inicio y cuándo una sesión deja de servir.
 
-Si el módulo falla, el sistema permite confirmar qué correos existen, seguir usando una credencial capturada después de cerrar sesión o entrar con una cuenta desactivada. Sobre el inventario real del Ambiente 104 (`RN-CTX-01`) esas son brechas de producción, no defectos cosméticos. Estado hoy: **20 criterios `OK`** y **2 `FALTA`** (`AC-AUTH-01-7` y `AC-AUTH-02-6`, pendientes de implementación); ningún criterio en `GAP`.
+Si el módulo falla, el sistema permite confirmar qué correos existen, seguir usando una credencial capturada después de cerrar sesión o entrar con una cuenta desactivada. Sobre el inventario real del Ambiente 104 (`RN-CTX-01`) esas son brechas de producción, no defectos cosméticos. Estado hoy: **22 criterios `OK`**; ninguno en `FALTA` ni en `GAP`.
 
 ## Alcance
 
@@ -36,7 +36,7 @@ Si el módulo falla, el sistema permite confirmar qué correos existen, seguir u
 | Sesiones concurrentes o límite de dispositivos | Ninguna regla lo pide |
 | Bitácora de inicios y cierres de sesión; auditoría de intentos rechazados | Ninguna regla las pide |
 | Validación del correo más allá de su formato | Ninguna regla la pide |
-| Riesgos de infraestructura no verificables por comportamiento HTTP | `RISK-AUTH-01` a `RISK-AUTH-05`, al final de este documento |
+| Riesgos de infraestructura no verificables por comportamiento HTTP | `RISK-AUTH-01`, `RISK-AUTH-03` a `RISK-AUTH-05`, al final de este documento |
 
 ## Actores y permisos
 
@@ -76,7 +76,7 @@ Los criterios nombran la clase de actor y de estado; los correos, contraseñas, 
 **Como** administrador o instructor **quiero** iniciar sesión con mi correo y mi contraseña **para** acceder a las funciones que corresponden a mi rol.
 
 **Prioridad:** alta — sin sesión no existe ninguna otra función del sistema (`RN-CTX-05`).
-**Estado:** 6 `OK`; `AC-AUTH-01-7` queda en `FALTA` (falta el limitador de intentos de `RN-AUTH-06`).
+**Estado:** 7 `OK`.
 
 #### AC-AUTH-01-1 — Inicio de sesión exitoso
 
@@ -174,14 +174,14 @@ El rechazo de validación es una rama distinta del rechazo de credenciales: se c
 | Otro origen, misma cuenta | el mismo correo desde otro origen con la contraseña correcta | 200 con un token de acceso no vacío |
 | Fallos fuera de la ventana | 5 intentos fallidos del mismo origen contra el mismo correo, separados más de 15 minutos entre sí, y después un intento correcto | 200 con un token de acceso no vacío |
 
-Ninguna cuenta queda bloqueada en ningún escenario. Que el sexto intento lleve credenciales **válidas** es lo que vuelve observable que el rechazo no miró la contraseña. El código HTTP del rechazo no lo fija ninguna regla, porque el criterio todavía no se ha ejecutado. Hoy **no existe ningún límite**: no hay limitador montado ni la dependencia que lo aportaría, así que se pueden probar contraseñas sin restricción.
+Ninguna cuenta queda bloqueada en ningún escenario. Que el sexto intento lleve credenciales **válidas** es lo que vuelve observable que el rechazo no miró la contraseña. El código HTTP del rechazo no lo fija ninguna regla; la implementación de `#151` responde `429 TOO_MANY_REQUESTS` con mensaje neutro, sin cookie y antes de consultar la base o verificar la contraseña.
 
 ### US-AUTH-02 — Renovar la sesión sin volver a escribir la contraseña
 
 **Como** instructor o administrador con una sesión iniciada **quiero** obtener un token de acceso nuevo cuando el mío vence **para** seguir trabajando sin escribir mi contraseña otra vez.
 
 **Prioridad:** alta — sin renovación, el usuario tendría que escribir la contraseña otra vez cada 15 minutos de trabajo.
-**Estado:** 5 `OK`; `AC-AUTH-02-6` queda en `FALTA` (el refresco vive 7 días en lugar de 8 horas y no es absoluto desde el inicio de sesión).
+**Estado:** 6 `OK`.
 
 La renovación existe porque las dos credenciales duran distinto: la que viaja en cada petición caduca rápido y la larga solo sirve para emitir un acceso nuevo. La renovación es además el único punto donde el sistema vuelve a mirar el estado de la cuenta (`RN-USR-05`).
 
@@ -241,7 +241,7 @@ El plazo de 15 minutos del token de acceso no tiene escenario propio: lo que el 
 
 El plazo es **absoluto desde el inicio de sesión**: renovar el token de acceso no corre la fecha de corte. Sin el tercer escenario, una implementación deslizante —que reemite un refresco de 8 horas en cada renovación— pasaría los dos primeros y la sesión podría durar indefinidamente en una máquina compartida del taller. La verificación puede leer el vencimiento del token emitido o adelantar el reloj del servidor: las dos observan lo mismo.
 
-El acceso vive 15 minutos (coincide con la regla) y el refresco vive **7 días** en lugar de las 8 horas absolutas: al ejecutarse, el criterio queda en `FALTA`.
+El acceso vive 15 minutos y el refresco vive 8 horas absolutas desde el inicio de sesión: el token lleva `ss` y renovar no corre la fecha de corte (implementado en `#152`).
 
 ### US-AUTH-03 — Cerrar la sesión
 
@@ -385,7 +385,7 @@ Ninguna regla fija el mensaje ni la forma del cuerpo; el endpoint concreto con e
 | Restablecimiento por el administrador (`RN-USR-07`) | Cierra todas las sesiones del instructor | El mecanismo es el mismo de `RN-AUTH-05` |
 | Desactivación de la cuenta (`RN-USR-05`) | Corta el acceso sin ventana | La renovación responde `401` (`AC-AUTH-02-4`) y el perfil también (`AC-AUTH-04-5`) |
 | Vencimiento de las 8 horas | Cierra la sesión | A las 8 horas del inicio de sesión hay que volver a iniciar sesión, se haya usado la aplicación o no |
-| Valores en el código hoy | Acceso: 15 minutos; refresco: 7 días | El acceso coincide con la regla; el refresco es la deuda de `AC-AUTH-02-6` |
+| Valores en el código hoy | Acceso: 15 minutos; refresco: 8 horas absolutas desde el inicio de sesión | Coincide con `RN-AUTH-07` |
 
 ## Decisiones tomadas
 
@@ -418,13 +418,13 @@ Un criterio se marca `OK` o `GAP` **solo** cuando su test corre, nunca por lectu
 | `AC-AUTH-01-4` | `RN-AUTH-08` | `OK` |
 | `AC-AUTH-01-5` | `RN-AUTH-03` | `OK` |
 | `AC-AUTH-01-6` | `Estándar` | `OK` |
-| `AC-AUTH-01-7` | `RN-AUTH-06` | `FALTA` |
+| `AC-AUTH-01-7` | `RN-AUTH-06` | `OK` |
 | `AC-AUTH-02-1` | `RN-AUTH-02` | `OK` |
 | `AC-AUTH-02-2` | `Estándar` | `OK` |
 | `AC-AUTH-02-3` | `Estándar` | `OK` |
 | `AC-AUTH-02-4` | `RN-USR-05` | `OK` |
 | `AC-AUTH-02-5` | `Estándar` | `OK` |
-| `AC-AUTH-02-6` | `RN-AUTH-07` | `FALTA` |
+| `AC-AUTH-02-6` | `RN-AUTH-07` | `OK` |
 | `AC-AUTH-03-1` | `RN-AUTH-01` | `OK` |
 | `AC-AUTH-03-2` | `RN-AUTH-04` | `OK` |
 | `AC-AUTH-04-1` | `Estándar` | `OK` |
@@ -435,7 +435,7 @@ Un criterio se marca `OK` o `GAP` **solo** cuando su test corre, nunca por lectu
 | `AC-AUTH-05-1` | `RN-CTX-05` | `OK` |
 | `AC-AUTH-05-2` | `Estándar` | `OK` |
 
-Totales: **22 criterios, 20 `OK` y 2 `FALTA`**. Los dos `FALTA` —trabajo pendiente de implementación, no defecto— son `AC-AUTH-01-7` (no existe limitador de intentos) y `AC-AUTH-02-6` (el refresco vive 7 días en lugar de 8 horas).
+Totales: **22 criterios, 22 `OK`**.
 
 ### Defectos
 
@@ -455,7 +455,6 @@ Son defectos reales que un test HTTP no prueba. Todos tienen severidad crítica 
 | ID | Hallazgo | Evidencia |
 |----|----------|-----------|
 | `RISK-AUTH-01` | Claves de firma con valor por defecto si faltan las variables de entorno: cualquiera que conozca el repositorio puede firmar tokens válidos; el arranque debería abortar | `server/src/config/env.js:16-17` |
-| `RISK-AUTH-02` | Sin límite de intentos de inicio de sesión: no hay protección de fuerza bruta. La política ya está decidida por `RN-AUTH-06` y falta implementarla (`AC-AUTH-01-7`) | `server/src/app.js:57-67` |
 | `RISK-AUTH-03` | `POST /logout` no exige autenticación y siempre responde 200 | `server/src/routes/auth.routes.js:11` |
 | `RISK-AUTH-04` | Cookie `secure` desactivada fuera de producción, y `sameSite: strict` dificulta los flujos con frontend en otro origen si se despliega separado | `auth.controller.js:6-11` |
 | `RISK-AUTH-05` | Las contraseñas del seed son públicas: `Instructor2024` para todos los instructores, escrita en `AGENTS.md`, que está versionado. Hay que cambiarlas antes de desplegar | `AGENTS.md` §4 — credenciales de prueba |
