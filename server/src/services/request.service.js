@@ -16,14 +16,22 @@ export const requestService = {
     if (environmentId) {
       const environment = await environmentRepository.findById(environmentId);
       if (!environment) {
-        throw new AppError('Ambiente no encontrado', HTTP_STATUS.NOT_FOUND, 'ENVIRONMENT_NOT_FOUND');
+        throw new AppError(
+          'Ambiente no encontrado',
+          HTTP_STATUS.NOT_FOUND,
+          'ENVIRONMENT_NOT_FOUND'
+        );
       }
     }
 
     const itemIds = items.map((i) => i.itemId);
     const uniqueItemIds = new Set(itemIds);
     if (uniqueItemIds.size !== itemIds.length) {
-      throw new AppError('No puede repetir ítems en la solicitud', HTTP_STATUS.BAD_REQUEST, 'DUPLICATED_ITEMS');
+      throw new AppError(
+        'No puede repetir ítems en la solicitud',
+        HTTP_STATUS.BAD_REQUEST,
+        'DUPLICATED_ITEMS'
+      );
     }
 
     return prisma.$transaction(async (tx) => {
@@ -33,7 +41,11 @@ export const requestService = {
         const item = await itemRepository.findById(itemId);
         itemById.set(itemId, item);
         if (!item) {
-          throw new AppError(`Ítem no encontrado: ${itemId}`, HTTP_STATUS.NOT_FOUND, 'ITEM_NOT_FOUND');
+          throw new AppError(
+            `Ítem no encontrado: ${itemId}`,
+            HTTP_STATUS.NOT_FOUND,
+            'ITEM_NOT_FOUND'
+          );
         }
 
         // AC-ITE-06-1 / RN-INV-45: un elemento dado de baja deja de ofrecerse para
@@ -125,7 +137,11 @@ export const requestService = {
     }
 
     if (user.role !== 'ADMIN' && request.requesterId !== user.userId) {
-      throw new AppError('No tiene permisos para ver esta solicitud', HTTP_STATUS.FORBIDDEN, 'FORBIDDEN');
+      throw new AppError(
+        'No tiene permisos para ver esta solicitud',
+        HTTP_STATUS.FORBIDDEN,
+        'FORBIDDEN'
+      );
     }
 
     return { request };
@@ -139,7 +155,11 @@ export const requestService = {
       }
 
       if (request.status !== 'PENDING') {
-        throw new AppError('Solo se pueden aprobar solicitudes pendientes', HTTP_STATUS.CONFLICT, 'INVALID_STATUS');
+        throw new AppError(
+          'Solo se pueden aprobar solicitudes pendientes',
+          HTTP_STATUS.CONFLICT,
+          'INVALID_STATUS'
+        );
       }
 
       await requestRepository.update(
@@ -176,7 +196,11 @@ export const requestService = {
       }
 
       if (request.status !== 'PENDING') {
-        throw new AppError('Solo se pueden rechazar solicitudes pendientes', HTTP_STATUS.CONFLICT, 'INVALID_STATUS');
+        throw new AppError(
+          'Solo se pueden rechazar solicitudes pendientes',
+          HTTP_STATUS.CONFLICT,
+          'INVALID_STATUS'
+        );
       }
 
       // Liberar las unidades reservadas al crear la solicitud.
@@ -205,7 +229,11 @@ export const requestService = {
       }
 
       if (request.status !== 'APPROVED') {
-        throw new AppError('Solo se pueden empacar solicitudes aprobadas', HTTP_STATUS.CONFLICT, 'INVALID_STATUS');
+        throw new AppError(
+          'Solo se pueden empacar solicitudes aprobadas',
+          HTTP_STATUS.CONFLICT,
+          'INVALID_STATUS'
+        );
       }
 
       const requestItems = await requestRepository.findRequestItemsByRequestId(id, { tx });
@@ -263,7 +291,11 @@ export const requestService = {
       }
 
       if (request.status !== 'PACKED') {
-        throw new AppError('Solo se pueden entregar solicitudes empacadas', HTTP_STATUS.CONFLICT, 'INVALID_STATUS');
+        throw new AppError(
+          'Solo se pueden entregar solicitudes empacadas',
+          HTTP_STATUS.CONFLICT,
+          'INVALID_STATUS'
+        );
       }
 
       const requestItems = await requestRepository.findRequestItemsByRequestId(id, { tx });
@@ -425,11 +457,30 @@ export const requestService = {
         throw new AppError('Usuario no encontrado', HTTP_STATUS.NOT_FOUND, 'USER_NOT_FOUND');
       }
 
-      if (user.role !== 'ADMIN' && request.requesterId !== userId) {
-        throw new AppError('No tiene permisos para cancelar esta solicitud', HTTP_STATUS.FORBIDDEN, 'FORBIDDEN');
+      const isAdmin = user.role === 'ADMIN';
+
+      if (!isAdmin && request.requesterId !== userId) {
+        throw new AppError(
+          'No tiene permisos para cancelar esta solicitud',
+          HTTP_STATUS.FORBIDDEN,
+          'FORBIDDEN'
+        );
       }
 
-      if (!['PENDING', 'APPROVED', 'PACKED'].includes(request.status)) {
+      // RN-SOL-05 / AC-SOL-07-1: el instructor cancela solo mientras la solicitud está
+      // PENDING. Fuera de PENDING el rechazo es 403 y no toca las asignaciones.
+      if (!isAdmin && request.status !== 'PENDING') {
+        throw new AppError(
+          'El instructor solo puede cancelar una solicitud pendiente',
+          HTTP_STATUS.FORBIDDEN,
+          'FORBIDDEN'
+        );
+      }
+
+      // RN-SOL-06 / RN-SOL-08 / AC-SOL-07-2: el administrador cancela mientras la entrega
+      // no se haya registrado (PENDING, APPROVED o PACKED). Una entrega ya registrada no
+      // se cancela.
+      if (isAdmin && !['PENDING', 'APPROVED', 'PACKED'].includes(request.status)) {
         throw new AppError(
           `No se puede cancelar una solicitud con estado '${request.status}'`,
           HTTP_STATUS.CONFLICT,
@@ -550,7 +601,8 @@ async function createReservationMovement({ itemId, unit, actorId, requestId }, t
 
 /**
  * Libera todas las unidades asignadas a una solicitud (RESERVED → AVAILABLE)
- * y elimina las asignaciones. Idempotente: sin asignaciones no hace nada.
+ * conservando las filas de RequestItemUnit como traza consultable (AC-SOL-07-4).
+ * Idempotente: sin asignaciones no hace nada.
  */
 async function releaseAssignedUnits(requestId, tx) {
   const requestItems = await requestRepository.findRequestItemsByRequestId(requestId, { tx });
@@ -562,10 +614,6 @@ async function releaseAssignedUnits(requestId, tx) {
   await tx.inventoryUnit.updateMany({
     where: { id: { in: unitIds } },
     data: { status: 'AVAILABLE' },
-  });
-
-  await tx.requestItemUnit.deleteMany({
-    where: { id: { in: assignedUnits.map((assignment) => assignment.id) } },
   });
 }
 
