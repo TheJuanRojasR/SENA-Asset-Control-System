@@ -200,82 +200,75 @@ describe('Auth endpoints', () => {
     // FALTA (RN-AUTH-06): hoy no existe limitador de intentos. El test se declara `failing`
     // para que la suite quede verde mientras el criterio esté pendiente de implementación;
     // cuando el limitador exista, este test pasará y habrá que quitar `.failing`.
-    it.failing(
-      'AC-AUTH-01-7 — 5 fallos por IP y correo en 15 minutos rechazan el 6.º sin verificar la contraseña, sin cookie y sin bloquear la cuenta',
-      async () => {
-        await prismaTest.user.create({
-          data: {
-            email: 'cmendoza@sena.edu.co',
-            passwordHash: await bcrypt.hash('Instructor2024', 10),
-            fullName: 'Instructor Test',
-            role: 'INSTRUCTOR',
-            shift: 'MORNING',
-            isActive: true,
-          },
-        });
+    it('AC-AUTH-01-7 — 5 fallos por IP y correo en 15 minutos rechazan el 6.º sin verificar la contraseña, sin cookie y sin bloquear la cuenta', async () => {
+      await prismaTest.user.create({
+        data: {
+          email: 'cmendoza@sena.edu.co',
+          passwordHash: await bcrypt.hash('Instructor2024', 10),
+          fullName: 'Instructor Test',
+          role: 'INSTRUCTOR',
+          shift: 'MORNING',
+          isActive: true,
+        },
+      });
 
-        const intento = (origen, email, password) =>
-          request(app)
-            .post('/api/auth/login')
-            .set('X-Forwarded-For', origen)
-            .send({ email, password });
+      const intento = (origen, email, password) =>
+        request(app)
+          .post('/api/auth/login')
+          .set('X-Forwarded-For', origen)
+          .send({ email, password });
 
-        const origenA = '190.0.0.10';
-        const origenB = '190.0.0.20';
-        const origenC = '190.0.0.30';
-        const origenInexistente = '190.0.0.40';
+      const origenA = '190.0.0.10';
+      const origenB = '190.0.0.20';
+      const origenC = '190.0.0.30';
+      const origenInexistente = '190.0.0.40';
 
-        // Superar el límite: 5 fallos desde el mismo origen contra ese correo…
-        for (let i = 0; i < 5; i += 1) {
-          const fallo = await intento(origenA, 'admin@sena.edu.co', 'PasswordEquivocada');
-          expect(fallo.status).toBe(401);
-        }
-
-        // …y el 6.º con la contraseña correcta se rechaza sin verificar la contraseña y sin cookie.
-        const bloqueado = await intento(origenA, 'admin@sena.edu.co', 'AdminSENA2024');
-        expect(bloqueado.status).not.toBe(200);
-        expect(bloqueado.body.success).toBe(false);
-        expect(bloqueado.headers['set-cookie']).toBeUndefined();
-
-        // No revela si la cuenta existe: el rechazo por límite es el mismo para un correo inexistente.
-        for (let i = 0; i < 5; i += 1) {
-          await intento(origenInexistente, 'no.existe@sena.edu.co', 'PasswordEquivocada');
-        }
-        const bloqueadoInexistente = await intento(
-          origenInexistente,
-          'no.existe@sena.edu.co',
-          'PasswordEquivocada'
-        );
-        expect(bloqueadoInexistente.status).toBe(bloqueado.status);
-        expect(bloqueadoInexistente.body).toEqual(bloqueado.body);
-
-        // Otro origen, misma cuenta: 200 con token de acceso no vacío.
-        const otroOrigen = await intento(origenB, 'admin@sena.edu.co', 'AdminSENA2024');
-        expect(otroOrigen.status).toBe(200);
-        expect(typeof otroOrigen.body.data.accessToken).toBe('string');
-        expect(otroOrigen.body.data.accessToken.length).toBeGreaterThan(0);
-
-        // La ventana pasa: a los 15 minutos la misma combinación vuelve a entrar.
-        jest.advanceTimersByTime(15 * 60 * 1000 + 1000);
-        const trasVentana = await intento(origenA, 'admin@sena.edu.co', 'AdminSENA2024');
-        expect(trasVentana.status).toBe(200);
-        expect(trasVentana.body.data.accessToken.length).toBeGreaterThan(0);
-
-        // Fallos fuera de la ventana: 5 fallos separados más de 15 minutos no bloquean.
-        for (let i = 0; i < 5; i += 1) {
-          const fallo = await intento(origenC, 'cmendoza@sena.edu.co', 'PasswordEquivocada');
-          expect(fallo.status).toBe(401);
-          jest.advanceTimersByTime(15 * 60 * 1000 + 1000);
-        }
-        const trasFallosEspaciados = await intento(
-          origenC,
-          'cmendoza@sena.edu.co',
-          'Instructor2024'
-        );
-        expect(trasFallosEspaciados.status).toBe(200);
-        expect(trasFallosEspaciados.body.data.accessToken.length).toBeGreaterThan(0);
+      // Superar el límite: 5 fallos desde el mismo origen contra ese correo…
+      for (let i = 0; i < 5; i += 1) {
+        const fallo = await intento(origenA, 'admin@sena.edu.co', 'PasswordEquivocada');
+        expect(fallo.status).toBe(401);
       }
-    );
+
+      // …y el 6.º con la contraseña correcta se rechaza sin verificar la contraseña y sin cookie.
+      const bloqueado = await intento(origenA, 'admin@sena.edu.co', 'AdminSENA2024');
+      expect(bloqueado.status).not.toBe(200);
+      expect(bloqueado.body.success).toBe(false);
+      expect(bloqueado.headers['set-cookie']).toBeUndefined();
+
+      // No revela si la cuenta existe: el rechazo por límite es el mismo para un correo inexistente.
+      for (let i = 0; i < 5; i += 1) {
+        await intento(origenInexistente, 'no.existe@sena.edu.co', 'PasswordEquivocada');
+      }
+      const bloqueadoInexistente = await intento(
+        origenInexistente,
+        'no.existe@sena.edu.co',
+        'PasswordEquivocada'
+      );
+      expect(bloqueadoInexistente.status).toBe(bloqueado.status);
+      expect(bloqueadoInexistente.body).toEqual(bloqueado.body);
+
+      // Otro origen, misma cuenta: 200 con token de acceso no vacío.
+      const otroOrigen = await intento(origenB, 'admin@sena.edu.co', 'AdminSENA2024');
+      expect(otroOrigen.status).toBe(200);
+      expect(typeof otroOrigen.body.data.accessToken).toBe('string');
+      expect(otroOrigen.body.data.accessToken.length).toBeGreaterThan(0);
+
+      // La ventana pasa: a los 15 minutos la misma combinación vuelve a entrar.
+      jest.advanceTimersByTime(15 * 60 * 1000 + 1000);
+      const trasVentana = await intento(origenA, 'admin@sena.edu.co', 'AdminSENA2024');
+      expect(trasVentana.status).toBe(200);
+      expect(trasVentana.body.data.accessToken.length).toBeGreaterThan(0);
+
+      // Fallos fuera de la ventana: 5 fallos separados más de 15 minutos no bloquean.
+      for (let i = 0; i < 5; i += 1) {
+        const fallo = await intento(origenC, 'cmendoza@sena.edu.co', 'PasswordEquivocada');
+        expect(fallo.status).toBe(401);
+        jest.advanceTimersByTime(15 * 60 * 1000 + 1000);
+      }
+      const trasFallosEspaciados = await intento(origenC, 'cmendoza@sena.edu.co', 'Instructor2024');
+      expect(trasFallosEspaciados.status).toBe(200);
+      expect(trasFallosEspaciados.body.data.accessToken.length).toBeGreaterThan(0);
+    });
   });
 
   describe('GET /api/auth/me', () => {
