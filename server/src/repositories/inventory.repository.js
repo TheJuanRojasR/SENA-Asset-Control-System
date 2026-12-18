@@ -82,6 +82,8 @@ export const inventoryRepository = {
         inventoryUnitId: unitId,
         loanedAt: { not: null },
         returnedAt: null,
+        lostAt: null,
+        releasedAt: null,
       },
       orderBy: { loanedAt: 'desc' },
       select: {
