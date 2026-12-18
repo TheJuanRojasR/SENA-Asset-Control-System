@@ -36,7 +36,7 @@ services:
       JWT_SECRET: ${JWT_SECRET:-dev_jwt_secret_cambiar_en_produccion}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-dev_refresh_secret_cambiar}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-15m}
-      JWT_REFRESH_EXPIRES_IN: ${JWT_REFRESH_EXPIRES_IN:-7d}
+      JWT_REFRESH_EXPIRES_IN: ${JWT_REFRESH_EXPIRES_IN:-8h}
       BCRYPT_ROUNDS: ${BCRYPT_ROUNDS:-10}
       CLIENT_URL: ${CLIENT_URL:-http://localhost:5173}
       TRUST_PROXY: ${TRUST_PROXY:-loopback}

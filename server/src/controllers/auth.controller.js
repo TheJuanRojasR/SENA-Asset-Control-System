@@ -3,17 +3,21 @@ import { successResponse } from '../utils/response.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { HTTP_STATUS } from '../constants/httpStatus.js';
 
-const COOKIE_OPTIONS = {
+const buildRefreshCookieOptions = (maxAge) => ({
   httpOnly: true,
   secure: process.env.NODE_ENV === 'production',
   sameSite: 'strict',
-  maxAge: 7 * 24 * 60 * 60 * 1000, // 7 días
-};
+  maxAge,
+});
 
 export const authController = {
   login: asyncHandler(async (req, res) => {
     const result = await authService.login(req.body, req.ip);
-    res.cookie('refreshToken', result.refreshToken, COOKIE_OPTIONS);
+    res.cookie(
+      'refreshToken',
+      result.refreshToken,
+      buildRefreshCookieOptions(result.refreshExpiresInMs)
+    );
 
     successResponse(
       res,
@@ -27,7 +31,11 @@ export const authController = {
     const refreshToken = req.cookies?.refreshToken || req.body?.refreshToken;
     const result = await authService.refresh(refreshToken);
 
-    res.cookie('refreshToken', result.refreshToken, COOKIE_OPTIONS);
+    res.cookie(
+      'refreshToken',
+      result.refreshToken,
+      buildRefreshCookieOptions(result.refreshExpiresInMs)
+    );
     successResponse(
       res,
       { user: result.user, accessToken: result.accessToken },

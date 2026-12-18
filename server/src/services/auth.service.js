@@ -1,7 +1,11 @@
 import { userRepository } from '../repositories/user.repository.js';
 import { loginLimiter } from './loginLimiter.service.js';
 import { comparePassword } from '../utils/password.js';
-import { generateTokens, verifyRefreshToken } from '../utils/jwt.js';
+import {
+  generateTokens,
+  getRefreshDurationSeconds,
+  verifyRefreshToken,
+} from '../utils/jwt.js';
 import { AppError } from '../utils/AppError.js';
 import { HTTP_STATUS } from '../constants/httpStatus.js';
 
@@ -97,7 +101,23 @@ export const authService = {
       throw new AppError('Refresh token inválido', HTTP_STATUS.UNAUTHORIZED, 'INVALID_TOKEN');
     }
 
-    const tokens = generateTokens(tokenPayload(user));
+    // RN-AUTH-07: la sesión dura 8 horas absolutas desde el inicio de sesión (`ss`, o `iat`
+    // si se recibe un token heredado sin `ss`). Renovar no extiende la fecha de corte.
+    const sessionStart = decoded.ss ?? decoded.iat;
+    if (typeof sessionStart !== 'number' || !Number.isFinite(sessionStart)) {
+      throw new AppError('Refresh token inválido', HTTP_STATUS.UNAUTHORIZED, 'INVALID_TOKEN');
+    }
+
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const remainingSeconds = sessionStart + getRefreshDurationSeconds() - nowSeconds;
+    if (remainingSeconds <= 0) {
+      throw new AppError('Refresh token inválido', HTTP_STATUS.UNAUTHORIZED, 'INVALID_TOKEN');
+    }
+
+    const tokens = generateTokens(tokenPayload(user), {
+      sessionStart,
+      refreshExpiresInSeconds: remainingSeconds,
+    });
 
     return {
       user: publicUserFields(user),
