@@ -17,7 +17,12 @@ const router = Router();
 
 router.use(authenticate);
 
-router.post('/', authorize('INSTRUCTOR'), validateBody(createRequestSchema), requestController.create);
+router.post(
+  '/',
+  authorize('INSTRUCTOR'),
+  validateBody(createRequestSchema),
+  requestController.create
+);
 router.get(
   '/',
   authorize('ADMIN', 'INSTRUCTOR'),

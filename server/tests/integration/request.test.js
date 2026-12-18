@@ -626,12 +626,12 @@ describe('Request endpoints', () => {
   });
 
   describe('DELETE /api/requests/:id', () => {
-    async function createPendingRequest(user) {
-      await seedUnits(item.id, 2);
+    async function createPendingRequest(user, requestedQty = 1) {
+      await seedUnits(item.id, Math.max(2, requestedQty));
       const response = await request(app)
         .post('/api/requests')
         .set('Authorization', authHeader(user))
-        .send({ items: [{ itemId: item.id, requestedQty: 1 }] });
+        .send({ items: [{ itemId: item.id, requestedQty }] });
       return response.body.data.request;
     }
 
@@ -667,7 +667,100 @@ describe('Request endpoints', () => {
         .delete(`/api/requests/${pending.id}`)
         .set('Authorization', authHeader(instructor));
 
+      // AC-SOL-07-1 / RN-SOL-05: el instructor solo cancela en PENDING; fuera de PENDING
+      // la especificación fija el rechazo con 403 y la reserva no cambia.
       expect(response.status).toBe(403);
+      expect(response.body.success).toBe(false);
+
+      const packedReq = await createPendingRequest(instructor, 2);
+      await request(app)
+        .put(`/api/requests/${packedReq.id}/approve`)
+        .set('Authorization', authHeader(admin));
+      await request(app)
+        .put(`/api/requests/${packedReq.id}/pack`)
+        .set('Authorization', authHeader(admin));
+
+      const packedCancel = await request(app)
+        .delete(`/api/requests/${packedReq.id}`)
+        .set('Authorization', authHeader(instructor));
+      expect(packedCancel.status).toBe(403);
+
+      const rawAfter = await requestRepository.findByIdRaw(packedReq.id);
+      expect(rawAfter.status).toBe('PACKED');
+      expect(rawAfter.requestItems[0].assignedUnits).toHaveLength(2);
+      expect(
+        rawAfter.requestItems[0].assignedUnits.every((u) => u.inventoryUnit.status === 'RESERVED')
+      ).toBe(true);
+    });
+
+    it('AC-SOL-07-2 / AC-SOL-07-4 — el administrador cancela PENDING, APPROVED y PACKED liberando unidades y conservando la traza', async () => {
+      const reqPending = await createPendingRequest(instructor, 2);
+      const cancelPending = await request(app)
+        .delete(`/api/requests/${reqPending.id}`)
+        .set('Authorization', authHeader(admin));
+      expect(cancelPending.status).toBe(200);
+      expect(cancelPending.body.data.request.status).toBe('CANCELLED');
+      const rawPending = await requestRepository.findByIdRaw(reqPending.id);
+      expect(rawPending.requestItems[0].assignedUnits).toHaveLength(2);
+      expect(
+        rawPending.requestItems[0].assignedUnits.every(
+          (u) => u.inventoryUnit.status === 'AVAILABLE'
+        )
+      ).toBe(true);
+
+      const reqApproved = await createPendingRequest(instructor, 2);
+      await request(app)
+        .put(`/api/requests/${reqApproved.id}/approve`)
+        .set('Authorization', authHeader(admin));
+      const cancelApproved = await request(app)
+        .delete(`/api/requests/${reqApproved.id}`)
+        .set('Authorization', authHeader(admin));
+      expect(cancelApproved.status).toBe(200);
+      expect(cancelApproved.body.data.request.status).toBe('CANCELLED');
+      const rawApproved = await requestRepository.findByIdRaw(reqApproved.id);
+      expect(rawApproved.requestItems[0].assignedUnits).toHaveLength(2);
+      expect(
+        rawApproved.requestItems[0].assignedUnits.every(
+          (u) => u.inventoryUnit.status === 'AVAILABLE'
+        )
+      ).toBe(true);
+
+      const reqPacked = await createPendingRequest(instructor, 2);
+      await request(app)
+        .put(`/api/requests/${reqPacked.id}/approve`)
+        .set('Authorization', authHeader(admin));
+      await request(app)
+        .put(`/api/requests/${reqPacked.id}/pack`)
+        .set('Authorization', authHeader(admin));
+      const cancelPacked = await request(app)
+        .delete(`/api/requests/${reqPacked.id}`)
+        .set('Authorization', authHeader(admin));
+      expect(cancelPacked.status).toBe(200);
+      expect(cancelPacked.body.data.request.status).toBe('CANCELLED');
+      const rawPacked = await requestRepository.findByIdRaw(reqPacked.id);
+      expect(rawPacked.requestItems[0].assignedUnits).toHaveLength(2);
+      expect(
+        rawPacked.requestItems[0].assignedUnits.every((u) => u.inventoryUnit.status === 'AVAILABLE')
+      ).toBe(true);
+    });
+
+    it('AC-SOL-07-2 — el administrador no puede cancelar una solicitud ya entregada', async () => {
+      const reqDelivered = await createPendingRequest(instructor, 1);
+      await request(app)
+        .put(`/api/requests/${reqDelivered.id}/approve`)
+        .set('Authorization', authHeader(admin));
+      await request(app)
+        .put(`/api/requests/${reqDelivered.id}/pack`)
+        .set('Authorization', authHeader(admin));
+      await request(app)
+        .put(`/api/requests/${reqDelivered.id}/deliver`)
+        .set('Authorization', authHeader(admin));
+
+      const response = await request(app)
+        .delete(`/api/requests/${reqDelivered.id}`)
+        .set('Authorization', authHeader(admin));
+
+      expect(response.status).toBe(409);
       expect(response.body.success).toBe(false);
     });
   });
