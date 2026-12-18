@@ -654,7 +654,7 @@ describe('Módulo 04 — Ítems (US-ITE-01 y US-ITE-02)', () => {
           itemId: battery.id,
           serialNumber: 'BAT-AGO-C1',
           status: 'AVAILABLE',
-          physicalState: 'DAMAGED',
+          physicalState: 'AVERIADO',
           parentUnitId: parentUnit.id,
         },
       });
