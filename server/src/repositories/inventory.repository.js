@@ -233,6 +233,7 @@ export const inventoryRepository = {
         inventoryUnitId: { in: unitIds },
         returnedAt: null,
         lostAt: null,
+        releasedAt: null,
         requestItem: {
           request: { status: { in: ACTIVE_COMMITMENT_STATUSES } },
         },
@@ -258,6 +259,7 @@ export const inventoryRepository = {
         inventoryUnit: { parentUnitId, itemId: childItemId },
         returnedAt: null,
         lostAt: null,
+        releasedAt: null,
         requestItem: {
           ...(excludeRequestIds.length ? { requestId: { notIn: excludeRequestIds } } : {}),
           request: { status: { in: ACTIVE_COMMITMENT_STATUSES } },

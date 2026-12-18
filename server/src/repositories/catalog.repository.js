@@ -20,7 +20,7 @@ const catalogItemSelect = {
 
 const reservationSelect = {
   requestItemUnits: {
-    where: { returnedAt: null, lostAt: null },
+    where: { returnedAt: null, lostAt: null, releasedAt: null },
     select: {
       requestItem: {
         select: {

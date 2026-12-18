@@ -1098,7 +1098,7 @@ describe('Request endpoints', () => {
       expect(reduced.body.data.request.approvalNote).toBe('Solo hay dos operativas');
       expect(
         await prismaTest.requestItemUnit.count({
-          where: { requestItem: { requestId: oneLineId } },
+          where: { requestItem: { requestId: oneLineId }, releasedAt: null },
         })
       ).toBe(2);
       expect(
@@ -1138,7 +1138,7 @@ describe('Request endpoints', () => {
       expect(totalApproved).toBe(4);
       expect(
         await prismaTest.requestItemUnit.count({
-          where: { requestItem: { requestId: twoLinesId } },
+          where: { requestItem: { requestId: twoLinesId }, releasedAt: null },
         })
       ).toBe(4);
       expect(
@@ -1295,8 +1295,15 @@ describe('Request endpoints', () => {
         })
       ).toBe(2);
       expect(
-        await prismaTest.requestItemUnit.count({ where: { requestItem: { requestId } } })
+        await prismaTest.requestItemUnit.count({
+          where: { requestItem: { requestId }, releasedAt: null },
+        })
       ).toBe(0);
+      expect(
+        await prismaTest.requestItemUnit.count({
+          where: { requestItem: { requestId }, releasedAt: { not: null } },
+        })
+      ).toBe(2);
 
       const again = await createRequestWith({ lines: [{ itemId: item.id, requestedQty: 2 }] });
       expect(again.status).toBe(201);

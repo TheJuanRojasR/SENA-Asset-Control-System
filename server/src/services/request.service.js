@@ -369,7 +369,11 @@ export const requestService = {
         if (item?.isConsumable) continue;
         const approvedQty = approvedByItem.get(requestItem.id);
         const parentAssignments = requestItem.assignedUnits.filter(
-          (a) => !a.loanedAt && !a.lostAt && a.inventoryUnit?.itemId === requestItem.itemId
+          (a) =>
+            !a.loanedAt &&
+            !a.lostAt &&
+            !a.releasedAt &&
+            a.inventoryUnit?.itemId === requestItem.itemId
         );
         if (parentAssignments.length <= approvedQty) continue;
 
@@ -382,7 +386,7 @@ export const requestService = {
           expanded = false;
           for (const assignment of requestItem.assignedUnits) {
             if (batchAssignmentIds.has(assignment.id)) continue;
-            if (assignment.loanedAt || assignment.lostAt) continue;
+            if (assignment.loanedAt || assignment.lostAt || assignment.releasedAt) continue;
             if (batchUnitIds.has(assignment.inventoryUnit?.parentUnitId)) {
               batchAssignmentIds.add(assignment.id);
               batchUnitIds.add(assignment.inventoryUnitId);
@@ -396,8 +400,9 @@ export const requestService = {
       }
 
       if (surplusAssignmentIds.length > 0) {
-        await tx.requestItemUnit.deleteMany({
+        await tx.requestItemUnit.updateMany({
           where: { id: { in: surplusAssignmentIds } },
+          data: { releasedAt: new Date() },
         });
         const unitIds = [...releasedUnitIds];
         const remaining = await tx.requestItemUnit.findMany({
@@ -405,6 +410,7 @@ export const requestService = {
             inventoryUnitId: { in: unitIds },
             returnedAt: null,
             lostAt: null,
+            releasedAt: null,
           },
           select: { inventoryUnitId: true },
         });
@@ -533,7 +539,8 @@ export const requestService = {
         // Unidades ya asignadas a esta línea: para un compuesto es la unidad padre; para un
         // serializado simple es la unidad asignada (puede ser una pieza suelta del conjunto).
         const assignedForItem = requestItem.assignedUnits.filter(
-          (assignment) => assignment.inventoryUnit?.itemId === requestItem.itemId
+          (assignment) =>
+            assignment.inventoryUnit?.itemId === requestItem.itemId && !assignment.releasedAt
         );
         const missing = needed - assignedForItem.length;
         if (missing > 0) {
@@ -553,6 +560,7 @@ export const requestService = {
               requestItemId: requestItem.id,
               returnedAt: null,
               lostAt: null,
+              releasedAt: null,
               inventoryUnit: { itemId: requestItem.itemId, parentUnitId: null },
             },
             include: { inventoryUnit: true },
@@ -689,6 +697,7 @@ export const requestService = {
             (assignment) =>
               !assignment.loanedAt &&
               !assignment.lostAt &&
+              !assignment.releasedAt &&
               assignment.inventoryUnit?.itemId === requestItem.itemId
           )
           .slice(0, delta);
@@ -712,7 +721,7 @@ export const requestService = {
           expanded = false;
           for (const assignment of requestItem.assignedUnits) {
             if (selectedAssignmentIds.has(assignment.id)) continue;
-            if (assignment.loanedAt || assignment.lostAt) continue;
+            if (assignment.loanedAt || assignment.lostAt || assignment.releasedAt) continue;
             if (selectedUnitIds.has(assignment.inventoryUnit?.parentUnitId)) {
               selectedAssignmentIds.add(assignment.id);
               selectedUnitIds.add(assignment.inventoryUnitId);
@@ -846,6 +855,11 @@ export const requestService = {
     });
   },
 
+  /**
+   * RN-SOL-05/06: el instructor cancela solo su solicitud PENDING; el administrador
+   * cancela mientras no se haya registrado la entrega (PENDING/APPROVED/PACKED).
+   * La cancelación libera la reserva y conserva la traza de las unidades asignadas.
+   */
   async cancelRequest(userId, id) {
     return prisma.$transaction(async (tx) => {
       const request = await requestRepository.findById(id, { tx });
@@ -858,30 +872,22 @@ export const requestService = {
         throw new AppError('Usuario no encontrado', HTTP_STATUS.NOT_FOUND, 'USER_NOT_FOUND');
       }
 
-      const isAdmin = user.role === 'ADMIN';
-
-      if (!isAdmin && request.requesterId !== userId) {
-        throw new AppError(
-          'No tiene permisos para cancelar esta solicitud',
-          HTTP_STATUS.FORBIDDEN,
-          'FORBIDDEN'
-        );
-      }
-
-      // RN-SOL-05 / AC-SOL-07-1: el instructor cancela solo mientras la solicitud está
-      // PENDING. Fuera de PENDING el rechazo es 403 y no toca las asignaciones.
-      if (!isAdmin && request.status !== 'PENDING') {
-        throw new AppError(
-          'El instructor solo puede cancelar una solicitud pendiente',
-          HTTP_STATUS.FORBIDDEN,
-          'FORBIDDEN'
-        );
-      }
-
-      // RN-SOL-06 / RN-SOL-08 / AC-SOL-07-2: el administrador cancela mientras la entrega
-      // no se haya registrado (PENDING, APPROVED o PACKED). Una entrega ya registrada no
-      // se cancela.
-      if (isAdmin && !['PENDING', 'APPROVED', 'PACKED'].includes(request.status)) {
+      if (user.role !== 'ADMIN') {
+        if (request.requesterId !== userId) {
+          throw new AppError(
+            'No tiene permisos para cancelar esta solicitud',
+            HTTP_STATUS.FORBIDDEN,
+            'FORBIDDEN'
+          );
+        }
+        if (request.status !== 'PENDING') {
+          throw new AppError(
+            'El instructor solo puede cancelar solicitudes pendientes',
+            HTTP_STATUS.FORBIDDEN,
+            'FORBIDDEN'
+          );
+        }
+      } else if (!['PENDING', 'APPROVED', 'PACKED'].includes(request.status)) {
         throw new AppError(
           `No se puede cancelar una solicitud con estado '${request.status}'`,
           HTTP_STATUS.CONFLICT,
@@ -889,18 +895,24 @@ export const requestService = {
         );
       }
 
-      // Liberar unidades reservadas en cualquier estado cancelable.
+      // La entrega es el límite: una solicitud entregada o parcialmente entregada no se cancela.
+      if (['DELIVERED', 'PARTIALLY_DELIVERED', 'COMPLETED'].includes(request.status)) {
+        throw new AppError(
+          `No se puede cancelar una solicitud con estado '${request.status}'`,
+          HTTP_STATUS.CONFLICT,
+          'INVALID_STATUS'
+        );
+      }
+
       await releaseAssignedUnits(id, tx);
 
-      const updated = await requestRepository.update(
+      await requestRepository.update(
         id,
-        {
-          status: 'CANCELLED',
-        },
+        { status: 'CANCELLED', cancellationCause: 'MANUAL' },
         { tx }
       );
 
-      return { request: updated };
+      return { request: await requestRepository.findById(id, { tx }) };
     });
   },
 };
@@ -989,28 +1001,30 @@ async function reserveUnit(unit, requestItemId, { tx, actorId, requestId, itemId
 }
 
 /**
- * Libera todas las unidades asignadas a una solicitud conservando las filas de
- * RequestItemUnit como traza consultable (AC-SOL-07-4). Una unidad vuelve a AVAILABLE
- * solo si no le quedan otras reservas activas (RN-NEG-01: puede estar reservada en otro rango).
- * Idempotente: sin asignaciones no hace nada.
+ * Libera las asignaciones de una solicitud conservando la traza (RN-SOL-08 / RN-PRE-02):
+ * las filas se marcan `releasedAt` y NO se borran, para que la consulta de la solicitud
+ * cancelada siga informando qué seriales estuvieron asignados. Una unidad vuelve a
+ * AVAILABLE solo si no le quedan otras reservas activas.
  */
 async function releaseAssignedUnits(requestId, tx) {
   const requestItems = await requestRepository.findRequestItemsByRequestId(requestId, { tx });
   const assignedUnits = requestItems.flatMap((item) => item.assignedUnits);
+  const active = assignedUnits.filter((assignment) => !assignment.releasedAt);
 
-  if (assignedUnits.length === 0) return;
+  if (active.length === 0) return;
 
-  const unitIds = assignedUnits.map((assignment) => assignment.inventoryUnitId);
+  const unitIds = active.map((assignment) => assignment.inventoryUnitId);
+  await tx.requestItemUnit.updateMany({
+    where: { id: { in: active.map((assignment) => assignment.id) } },
+    data: { releasedAt: new Date() },
+  });
 
   const remaining = await tx.requestItemUnit.findMany({
     where: {
       inventoryUnitId: { in: unitIds },
       returnedAt: null,
       lostAt: null,
-      requestItem: {
-        requestId: { not: requestId },
-        request: { status: { notIn: ['CANCELLED', 'REJECTED'] } },
-      },
+      releasedAt: null,
     },
     select: { inventoryUnitId: true },
   });
@@ -1108,6 +1122,7 @@ function rangeFromRequest(request) {
 
 function unitHasOverlappingReservation(unit, range, ignoreRequestId = null) {
   return (unit.requestItemUnits || []).some((assignment) => {
+    if (assignment.releasedAt) return false;
     const request = assignment.requestItem?.request;
     if (!request) return false;
     if (ignoreRequestId && request.id === ignoreRequestId) return false;
@@ -1171,7 +1186,7 @@ async function verifyAssemblyCompletenessForPacking(
     },
     include: {
       requestItemUnits: {
-        where: { returnedAt: null, lostAt: null },
+        where: { returnedAt: null, lostAt: null, releasedAt: null },
         select: {
           requestItem: {
             select: {
