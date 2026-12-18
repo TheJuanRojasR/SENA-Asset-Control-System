@@ -470,7 +470,9 @@ export const requestService = {
         throw new AppError('Usuario no encontrado', HTTP_STATUS.NOT_FOUND, 'USER_NOT_FOUND');
       }
 
-      if (user.role !== 'ADMIN' && request.requesterId !== userId) {
+      const isAdmin = user.role === 'ADMIN';
+
+      if (!isAdmin && request.requesterId !== userId) {
         throw new AppError(
           'No tiene permisos para cancelar esta solicitud',
           HTTP_STATUS.FORBIDDEN,
@@ -478,7 +480,20 @@ export const requestService = {
         );
       }
 
-      if (!['PENDING', 'APPROVED', 'PACKED'].includes(request.status)) {
+      // RN-SOL-05 / AC-SOL-07-1: el instructor cancela solo mientras la solicitud está
+      // PENDING. Fuera de PENDING el rechazo es 403 y no toca las asignaciones.
+      if (!isAdmin && request.status !== 'PENDING') {
+        throw new AppError(
+          'El instructor solo puede cancelar una solicitud pendiente',
+          HTTP_STATUS.FORBIDDEN,
+          'FORBIDDEN'
+        );
+      }
+
+      // RN-SOL-06 / RN-SOL-08 / AC-SOL-07-2: el administrador cancela mientras la entrega
+      // no se haya registrado (PENDING, APPROVED o PACKED). Una entrega ya registrada no
+      // se cancela.
+      if (isAdmin && !['PENDING', 'APPROVED', 'PACKED'].includes(request.status)) {
         throw new AppError(
           `No se puede cancelar una solicitud con estado '${request.status}'`,
           HTTP_STATUS.CONFLICT,
@@ -586,8 +601,10 @@ async function reserveUnit(unit, requestItemId, { tx, actorId, requestId, itemId
 }
 
 /**
- * Libera las asignaciones de una solicitud. Una unidad vuelve a AVAILABLE solo si no le
- * quedan otras reservas activas (RN-NEG-01: puede estar reservada en otro rango).
+ * Libera todas las unidades asignadas a una solicitud conservando las filas de
+ * RequestItemUnit como traza consultable (AC-SOL-07-4). Una unidad vuelve a AVAILABLE
+ * solo si no le quedan otras reservas activas (RN-NEG-01: puede estar reservada en otro rango).
+ * Idempotente: sin asignaciones no hace nada.
  */
 async function releaseAssignedUnits(requestId, tx) {
   const requestItems = await requestRepository.findRequestItemsByRequestId(requestId, { tx });
@@ -597,15 +614,15 @@ async function releaseAssignedUnits(requestId, tx) {
 
   const unitIds = assignedUnits.map((assignment) => assignment.inventoryUnitId);
 
-  await tx.requestItemUnit.deleteMany({
-    where: { id: { in: assignedUnits.map((assignment) => assignment.id) } },
-  });
-
   const remaining = await tx.requestItemUnit.findMany({
     where: {
       inventoryUnitId: { in: unitIds },
       returnedAt: null,
       lostAt: null,
+      requestItem: {
+        requestId: { not: requestId },
+        request: { status: { notIn: ['CANCELLED', 'REJECTED'] } },
+      },
     },
     select: { inventoryUnitId: true },
   });
