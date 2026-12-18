@@ -1,4 +1,5 @@
 import { userRepository } from '../repositories/user.repository.js';
+import { loginLimiter } from './loginLimiter.service.js';
 import { comparePassword } from '../utils/password.js';
 import { generateTokens, verifyRefreshToken } from '../utils/jwt.js';
 import { AppError } from '../utils/AppError.js';
@@ -32,10 +33,25 @@ const tokenPayload = (user) => ({
 const invalidCredentials = () =>
   new AppError('Credenciales inválidas', HTTP_STATUS.UNAUTHORIZED, 'INVALID_CREDENTIALS');
 
+// RN-AUTH-06: rechazo neutro que no revela si la cuenta existe.
+// El código HTTP 429 y el mensaje quedan pendientes de confirmación en la spec.
+const tooManyAttempts = () =>
+  new AppError(
+    'Demasiados intentos fallidos. Intenta nuevamente más tarde',
+    HTTP_STATUS.TOO_MANY_REQUESTS,
+    'TOO_MANY_REQUESTS'
+  );
+
 export const authService = {
-  async login({ email, password }) {
+  async login({ email, password }, ip = 'unknown') {
+    // RN-AUTH-06: se corta antes de consultar la base o verificar la contraseña.
+    if (loginLimiter.isBlocked(ip, email)) {
+      throw tooManyAttempts();
+    }
+
     const user = await userRepository.findByEmailWithPassword(email);
     if (!user) {
+      loginLimiter.registerFailure(ip, email);
       throw invalidCredentials();
     }
 
@@ -44,9 +60,11 @@ export const authService = {
     // RN-AUTH-03: una cuenta desactivada se rechaza exactamente igual que una contraseña
     // incorrecta, para que el intento de acceso no revele que el correo existe.
     if (!isValid || !user.isActive) {
+      loginLimiter.registerFailure(ip, email);
       throw invalidCredentials();
     }
 
+    loginLimiter.reset(ip, email);
     await userRepository.updateLastLogin(user.id);
 
     const tokens = generateTokens(tokenPayload(user));

@@ -34,6 +34,7 @@ const io = new Server(httpServer, {
   },
 });
 
+app.set('trust proxy', env.TRUST_PROXY);
 app.set('io', io);
 
 const swaggerOptions = {

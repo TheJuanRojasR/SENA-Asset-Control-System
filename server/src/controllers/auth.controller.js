@@ -12,7 +12,7 @@ const COOKIE_OPTIONS = {
 
 export const authController = {
   login: asyncHandler(async (req, res) => {
-    const result = await authService.login(req.body);
+    const result = await authService.login(req.body, req.ip);
     res.cookie('refreshToken', result.refreshToken, COOKIE_OPTIONS);
 
     successResponse(
