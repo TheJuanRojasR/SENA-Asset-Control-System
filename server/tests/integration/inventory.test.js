@@ -429,7 +429,7 @@ describe('Inventory endpoints', () => {
           itemId: item.id,
           serialNumber: 'LAPTOP-001-099',
           status: 'AVAILABLE',
-          physicalState: 'GOOD',
+          physicalState: 'OPERATIVO',
         },
       });
 
@@ -848,10 +848,15 @@ describe('Inventory endpoints', () => {
       const childTwo = await createUnitFor(second, 'SOL-C-002');
       await assemble(parent.id, [childOne.id, childTwo.id]);
 
+      const today = new Date().toISOString().slice(0, 10);
       const created = await request(app)
         .post('/api/requests')
         .set('Authorization', authHeader(instructor))
-        .send({ items: [{ itemId: compound.id, requestedQty: 1 }] });
+        .send({
+          pickupDate: today,
+          estimatedDate: today,
+          items: [{ itemId: compound.id, requestedQty: 1 }],
+        });
       expect(created.status).toBe(201);
       const requestId = created.body.data.request.id;
 
@@ -866,7 +871,6 @@ describe('Inventory endpoints', () => {
       });
       units.forEach((unit) => expect(unit.status).toBe('RESERVED'));
 
-      const today = new Date().toISOString().slice(0, 10);
       const catalogInRange = await request(app)
         .get('/api/catalog')
         .query({ from: today, to: today, limit: 50 })
