@@ -4,40 +4,6 @@ import { prisma } from '../config/database.js';
 import { AppError } from '../utils/AppError.js';
 import { HTTP_STATUS } from '../constants/httpStatus.js';
 
-const itemListSelect = {
-  id: true,
-  code: true,
-  name: true,
-  description: true,
-  imageUrl: true,
-  categoryId: true,
-  minStock: true,
-  unit: true,
-  isConsumable: true,
-  isActive: true,
-  createdAt: true,
-  updatedAt: true,
-  category: {
-    select: {
-      id: true,
-      name: true,
-    },
-  },
-  inventoryUnits: {
-    select: {
-      id: true,
-      serialNumber: true,
-      environmentId: true,
-      status: true,
-      physicalState: true,
-      notes: true,
-      createdAt: true,
-      updatedAt: true,
-    },
-    orderBy: { serialNumber: 'asc' },
-  },
-};
-
 export const itemService = {
   async listItems(filters, pagination) {
     const includeInactive = filters.includeInactive !== false;
@@ -65,7 +31,13 @@ export const itemService = {
       throw new AppError('Ítem no encontrado', HTTP_STATUS.NOT_FOUND, 'ITEM_NOT_FOUND');
     }
 
-    return { item: await withAvailability(item) };
+    // AC-ITE-04-1 / RN-INV-24: la consulta de composición informa la opcionalidad.
+    const components = (item.components || []).map((component) => ({
+      ...component,
+      isOptional: !component.isRequired,
+    }));
+
+    return { item: { ...(await withAvailability(item)), components } };
   },
 
   async createItem(data) {
@@ -76,14 +48,40 @@ export const itemService = {
 
     const exists = await itemRepository.findByCode(data.code);
     if (exists) {
-      throw new AppError('Ya existe un ítem con ese código', HTTP_STATUS.CONFLICT, 'ITEM_CODE_EXISTS');
+      throw new AppError(
+        'Ya existe un ítem con ese código',
+        HTTP_STATUS.CONFLICT,
+        'ITEM_CODE_EXISTS'
+      );
     }
 
-    const { components, ...itemData } = data;
+    const { components, initialQty = 0, isConsumable = false, ...rest } = data;
+
+    // RN-INV-46: solo un elemento donado puede ser consumible.
+    const ownership = rest.ownership || 'SENA';
+    if (isConsumable && ownership !== 'DONATED') {
+      throw new AppError(
+        'Solo un elemento donado puede registrarse como consumible',
+        HTTP_STATUS.CONFLICT,
+        'CONSUMABLE_NOT_DONATED'
+      );
+    }
+
     await validateComponents(null, components);
 
+    // RN-INV-06 / RN-INV-12: el consumible nace con su cantidad inicial y cero unidades.
+    // RN-INV-40: un serializable no autogenera unidades ni seriales, aunque llegue initialQty.
+    const itemData = {
+      ...rest,
+      isConsumable,
+      ownership,
+      unit: rest.unit || 'UNIDAD',
+      minStock: rest.minStock ?? null,
+      stock: isConsumable ? Number(initialQty) || 0 : 0,
+    };
+
     const createdId = await prisma.$transaction(async (tx) => {
-      const created = await createItemWithInitialStock(tx, itemData);
+      const created = await tx.item.create({ data: itemData, select: { id: true } });
       if (components && components.length > 0) {
         await itemRepository.setComponents(created.id, components, { tx });
       }
@@ -106,13 +104,67 @@ export const itemService = {
       throw new AppError('Ítem no encontrado', HTTP_STATUS.NOT_FOUND, 'ITEM_NOT_FOUND');
     }
 
-    const { components, initialQty, ...itemData } = data;
+    const { components } = data;
+    const itemData = {};
+    for (const key of [
+      'code',
+      'name',
+      'description',
+      'categoryId',
+      'minStock',
+      'unit',
+      'imageUrl',
+    ]) {
+      if (data[key] !== undefined) {
+        itemData[key] = data[key];
+      }
+    }
     await validateComponents(id, components);
+
+    if (components) {
+      // RN-INV-35 / AC-ITE-05-3: con unidades ensambladas no se puede quitar un
+      // componente ni reducir su cantidad; agregar siempre se permite.
+      const currentComponents = await itemRepository.findComponents(id);
+      const nextQuantities = new Map();
+      for (const component of components) {
+        const qty = component.quantity ?? 1;
+        nextQuantities.set(
+          component.childItemId,
+          (nextQuantities.get(component.childItemId) ?? 0) + qty
+        );
+      }
+      const affectedIds = currentComponents
+        .filter((component) => {
+          const nextQty = nextQuantities.get(component.childItemId) ?? 0;
+          return nextQty < component.quantity;
+        })
+        .map((component) => component.childItemId);
+
+      if (affectedIds.length > 0) {
+        const assembled = await prisma.inventoryUnit.count({
+          where: {
+            itemId: id,
+            childUnits: { some: { itemId: { in: affectedIds } } },
+          },
+        });
+        if (assembled > 0) {
+          throw new AppError(
+            'No se puede quitar un componente con unidades ensambladas',
+            HTTP_STATUS.CONFLICT,
+            'COMPONENT_ASSEMBLED'
+          );
+        }
+      }
+    }
 
     if (itemData.code) {
       const exists = await itemRepository.findByCode(itemData.code, id);
       if (exists) {
-        throw new AppError('Ya existe un ítem con ese código', HTTP_STATUS.CONFLICT, 'ITEM_CODE_EXISTS');
+        throw new AppError(
+          'Ya existe un ítem con ese código',
+          HTTP_STATUS.CONFLICT,
+          'ITEM_CODE_EXISTS'
+        );
       }
     }
 
@@ -127,13 +179,6 @@ export const itemService = {
       if (components) {
         await itemRepository.setComponents(id, components, { tx });
       }
-      if (typeof initialQty === 'number') {
-        await reconcileInitialQty(tx, {
-          itemId: id,
-          code: itemData.code || item.code,
-          targetQty: initialQty,
-        });
-      }
       return itemRepository.update(id, itemData, { tx });
     });
 
@@ -145,122 +190,94 @@ export const itemService = {
     };
   },
 
+  /**
+   * RN-INV-45 / US-ITE-06: dar de baja un elemento no lo elimina. Se rechaza si alguna
+   * unidad está comprometida (prestada o reservada) y se acepta si no hay ninguna; las
+   * unidades dadas de baja o declaradas perdidas no bloquean (RN-PRE-15).
+   */
   async deleteItem(id) {
-    const item = await itemRepository.findById(id, { includeDeleted: true });
+    const item = await itemRepository.findById(id);
     if (!item) {
       throw new AppError('Ítem no encontrado', HTTP_STATUS.NOT_FOUND, 'ITEM_NOT_FOUND');
     }
 
-    if (item.isDeleted || !item.isActive) {
-      await itemRepository.restore(id);
-      return { message: 'Ítem activado correctamente' };
-    }
-
-    const loanedCount = await itemRepository.countLoanedUnits(id);
-    if (loanedCount > 0) {
+    const committed = await itemRepository.countCommittedUnits(id);
+    if (committed > 0) {
       throw new AppError(
-        'No se puede eliminar el ítem porque tiene unidades en préstamo',
+        'No se puede dar de baja el ítem porque tiene unidades comprometidas',
         HTTP_STATUS.CONFLICT,
-        'ITEM_HAS_LOANS'
+        'ITEM_HAS_COMMITTED_UNITS'
       );
     }
 
-    await itemRepository.softDelete(id);
-    return { message: 'Ítem desactivado correctamente' };
+    await itemRepository.deactivate(id);
+    return { message: 'Ítem dado de baja correctamente' };
   },
-
-  async hardDeleteItem(id) {
-    const item = await itemRepository.findById(id, { includeDeleted: true });
-    if (!item) throw new AppError('Item no encontrado', HTTP_STATUS.NOT_FOUND, 'ITEM_NOT_FOUND');
-
-    const loanedCount = await itemRepository.countLoanedUnits(id);
-    if (loanedCount > 0) {
-      throw new AppError( 'No se puede eliminar el item porque tiene unidades en préstamo', HTTP_STATUS.CONFLICT, 'ITEM_HAS_LOANS' );
-    }
-
-    await itemRepository.hardDelete(id);
-    return { message: 'Item eliminado permanentemente' };
-  },
-
 };
-
-function buildInitialUnits(code, initialQty) {
-  const units = [];
-  for (let i = 1; i <= initialQty; i += 1) {
-    units.push({ serialNumber: `${code}-${String(i).padStart(3, '0')}` });
-  }
-  return units;
-}
-
-async function createItemWithInitialStock(tx, data) {
-  const { initialQty, ...itemData } = data;
-  const inventoryUnits = buildInitialUnits(itemData.code, initialQty);
-
-  const item = await tx.item.create({
-    data: {
-      ...itemData,
-      inventoryUnits: inventoryUnits.length > 0 ? { create: inventoryUnits } : undefined,
-    },
-    select: itemListSelect,
-  });
-
-  return item;
-}
 
 async function validateComponents(parentItemId, components) {
   if (!components || components.length === 0) return;
 
-  const ids = components.map((c) => c.childItemId);
-  const unique = new Set(ids);
-  if (unique.size !== ids.length) {
-    throw new AppError('Los componentes no pueden repetirse', HTTP_STATUS.BAD_REQUEST, 'DUPLICATED_COMPONENTS');
-  }
-
   for (const component of components) {
     if (parentItemId && component.childItemId === parentItemId) {
-      throw new AppError('Un ítem no puede ser componente de sí mismo', HTTP_STATUS.BAD_REQUEST, 'SELF_COMPONENT');
+      throw new AppError(
+        'Un ítem no puede ser componente de sí mismo',
+        HTTP_STATUS.BAD_REQUEST,
+        'SELF_COMPONENT'
+      );
     }
 
     const child = await itemRepository.findById(component.childItemId);
     if (!child) {
-      throw new AppError(`Ítem componente no encontrado: ${component.childItemId}`, HTTP_STATUS.NOT_FOUND, 'COMPONENT_NOT_FOUND');
+      throw new AppError(
+        `Ítem componente no encontrado: ${component.childItemId}`,
+        HTTP_STATUS.NOT_FOUND,
+        'COMPONENT_NOT_FOUND'
+      );
+    }
+
+    // RN-INV-41 / AC-ITE-03-8: la composición no puede formar ciclos ni directos ni
+    // indirectos. Al agregar parent → child, el ciclo aparece si child ya contiene
+    // (transitivamente) a parent.
+    if (parentItemId && (await childContains(parentItemId, component.childItemId))) {
+      throw new AppError(
+        'La composición no puede formar un ciclo',
+        HTTP_STATUS.CONFLICT,
+        'COMPONENT_CYCLE'
+      );
     }
   }
 }
 
-async function calculateStock(item) {
-  return itemRepository.countAvailableUnits(item.id);
-}
+/**
+ * ¿`candidateChildId` contiene a `ancestorId` de forma directa o transitiva?
+ * Recorre el grafo de composición del catálogo.
+ */
+async function childContains(ancestorId, candidateChildId) {
+  const visited = new Set();
+  const stack = [candidateChildId];
 
-async function reconcileInitialQty(tx, { itemId, code, targetQty }) {
-  const units = await tx.inventoryUnit.findMany({
-    where: { itemId },
-    select: { id: true, serialNumber: true, status: true },
-    orderBy: { serialNumber: 'asc' },
-  });
+  while (stack.length > 0) {
+    const currentId = stack.pop();
+    if (currentId === ancestorId) return true;
+    if (visited.has(currentId)) continue;
+    visited.add(currentId);
 
-  const availableUnits = units.filter((u) => u.status === 'AVAILABLE');
-  const diff = targetQty - availableUnits.length;
-  if (diff === 0) return;
-
-  if (diff < 0) {
-    const toDelete = availableUnits.slice(diff).map((u) => u.id);
-    await tx.inventoryUnit.deleteMany({ where: { id: { in: toDelete } } });
-    return;
+    const children = await prisma.itemComponent.findMany({
+      where: { parentItemId: currentId },
+      select: { childItemId: true },
+    });
+    stack.push(...children.map((row) => row.childItemId));
   }
 
-  const maxSuffix = units.reduce((max, unit) => {
-    const match = unit.serialNumber.match(/-(\d+)$/);
-    if (!match) return max;
-    return Math.max(max, Number(match[1]));
-  }, 0);
+  return false;
+}
 
-  const newUnits = Array.from({ length: diff }, (_, index) => {
-    const next = maxSuffix + index + 1;
-    return { itemId, serialNumber: `${code}-${String(next).padStart(3, '0')}` };
-  });
-
-  await tx.inventoryUnit.createMany({ data: newUnits });
+async function calculateStock(item) {
+  // RN-INV-06: el stock del consumible es su cantidad; el del serializable se cuenta por
+  // unidades disponibles (nunca por seriales autogenerados).
+  if (item.isConsumable) return item.stock ?? 0;
+  return itemRepository.countAvailableUnits(item.id);
 }
 
 /**
