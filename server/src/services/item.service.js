@@ -31,7 +31,13 @@ export const itemService = {
       throw new AppError('Ítem no encontrado', HTTP_STATUS.NOT_FOUND, 'ITEM_NOT_FOUND');
     }
 
-    return { item: await withAvailability(item) };
+    // AC-ITE-04-1 / RN-INV-24: la consulta de composición informa la opcionalidad.
+    const components = (item.components || []).map((component) => ({
+      ...component,
+      isOptional: !component.isRequired,
+    }));
+
+    return { item: { ...(await withAvailability(item)), components } };
   },
 
   async createItem(data) {
@@ -115,6 +121,42 @@ export const itemService = {
     }
     await validateComponents(id, components);
 
+    if (components) {
+      // RN-INV-35 / AC-ITE-05-3: con unidades ensambladas no se puede quitar un
+      // componente ni reducir su cantidad; agregar siempre se permite.
+      const currentComponents = await itemRepository.findComponents(id);
+      const nextQuantities = new Map();
+      for (const component of components) {
+        const qty = component.quantity ?? 1;
+        nextQuantities.set(
+          component.childItemId,
+          (nextQuantities.get(component.childItemId) ?? 0) + qty
+        );
+      }
+      const affectedIds = currentComponents
+        .filter((component) => {
+          const nextQty = nextQuantities.get(component.childItemId) ?? 0;
+          return nextQty < component.quantity;
+        })
+        .map((component) => component.childItemId);
+
+      if (affectedIds.length > 0) {
+        const assembled = await prisma.inventoryUnit.count({
+          where: {
+            itemId: id,
+            childUnits: { some: { itemId: { in: affectedIds } } },
+          },
+        });
+        if (assembled > 0) {
+          throw new AppError(
+            'No se puede quitar un componente con unidades ensambladas',
+            HTTP_STATUS.CONFLICT,
+            'COMPONENT_ASSEMBLED'
+          );
+        }
+      }
+    }
+
     if (itemData.code) {
       const exists = await itemRepository.findByCode(itemData.code, id);
       if (exists) {
@@ -193,16 +235,6 @@ export const itemService = {
 async function validateComponents(parentItemId, components) {
   if (!components || components.length === 0) return;
 
-  const ids = components.map((c) => c.childItemId);
-  const unique = new Set(ids);
-  if (unique.size !== ids.length) {
-    throw new AppError(
-      'Los componentes no pueden repetirse',
-      HTTP_STATUS.BAD_REQUEST,
-      'DUPLICATED_COMPONENTS'
-    );
-  }
-
   for (const component of components) {
     if (parentItemId && component.childItemId === parentItemId) {
       throw new AppError(
@@ -220,7 +252,42 @@ async function validateComponents(parentItemId, components) {
         'COMPONENT_NOT_FOUND'
       );
     }
+
+    // RN-INV-41 / AC-ITE-03-8: la composición no puede formar ciclos ni directos ni
+    // indirectos. Al agregar parent → child, el ciclo aparece si child ya contiene
+    // (transitivamente) a parent.
+    if (parentItemId && (await childContains(parentItemId, component.childItemId))) {
+      throw new AppError(
+        'La composición no puede formar un ciclo',
+        HTTP_STATUS.CONFLICT,
+        'COMPONENT_CYCLE'
+      );
+    }
   }
+}
+
+/**
+ * ¿`candidateChildId` contiene a `ancestorId` de forma directa o transitiva?
+ * Recorre el grafo de composición del catálogo.
+ */
+async function childContains(ancestorId, candidateChildId) {
+  const visited = new Set();
+  const stack = [candidateChildId];
+
+  while (stack.length > 0) {
+    const currentId = stack.pop();
+    if (currentId === ancestorId) return true;
+    if (visited.has(currentId)) continue;
+    visited.add(currentId);
+
+    const children = await prisma.itemComponent.findMany({
+      where: { parentItemId: currentId },
+      select: { childItemId: true },
+    });
+    stack.push(...children.map((row) => row.childItemId));
+  }
+
+  return false;
 }
 
 async function calculateStock(item) {
