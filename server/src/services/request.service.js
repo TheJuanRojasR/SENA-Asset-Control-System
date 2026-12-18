@@ -1001,10 +1001,6 @@ async function reserveUnit(unit, requestItemId, { tx, actorId, requestId, itemId
 }
 
 /**
- * Libera las asignaciones de una solicitud. Una unidad vuelve a AVAILABLE solo si no le
- * quedan otras reservas activas (RN-NEG-01: puede estar reservada en otro rango).
- */
-/**
  * Libera las asignaciones de una solicitud conservando la traza (RN-SOL-08 / RN-PRE-02):
  * las filas se marcan `releasedAt` y NO se borran, para que la consulta de la solicitud
  * cancelada siga informando qué seriales estuvieron asignados. Una unidad vuelve a
