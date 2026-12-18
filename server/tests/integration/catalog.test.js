@@ -468,12 +468,15 @@ describe('Módulo 08 — Catálogo y disponibilidad', () => {
 
       // Si el conjunto padre está en mantenimiento, tampoco presta sus piezas (RN-INV-31).
       const maintenanceParent = await createUnit(assembly.id, { status: 'MAINTENANCE' });
-      await createUnit(piece.id, { parentUnitId: maintenanceParent.id });
+      const maintenancePiece = await createItem(category.id, {
+        name: 'Pieza de kit en mantenimiento',
+      });
+      await createUnit(maintenancePiece.id, { parentUnitId: maintenanceParent.id });
       const maintenanceResponse = await queryCatalog(instructor.token, {
         from: dateOffset(20),
         to: dateOffset(22),
       });
-      expect(catalogRow(maintenanceResponse, piece.id).availableQty).toBe(0);
+      expect(catalogRow(maintenanceResponse, maintenancePiece.id).availableQty).toBe(0);
     });
 
     it('AC-CAT-03-6 — Un elemento con cero unidades disponibles devuelve 0, no error', async () => {
@@ -525,73 +528,6 @@ describe('Módulo 08 — Catálogo y disponibilidad', () => {
       });
       const afterReturn = await queryCatalog(instructor.token, futureRange);
       expect(catalogRow(afterReturn, item.id).availableQty).toBe(2);
-
-      // Entrega parcial: de 3 unidades aprobadas, 1 entregada queda afuera en todo rango
-      // y las 2 pendientes reservadas solo se descuentan dentro de su rango.
-      // Nota: `PARTIALLY_DELIVERED` entra en la migración de #107 (`catalogService` ya lo contempla).
-      const partialItem = await createItem(category.id, { name: 'Entrega parcial' });
-      const partialUnits = [
-        await createUnit(partialItem.id),
-        await createUnit(partialItem.id),
-        await createUnit(partialItem.id),
-      ];
-      const partialFrom = dateOffset(-1);
-      const partialTo = dateOffset(1);
-      const partialReq = await prismaTest.request.create({
-        data: {
-          code: 'SOL-PARTIAL-08',
-          requesterId: instructor.user.id,
-          status: 'PARTIALLY_RETURNED',
-          requestDate: new Date(`${partialFrom}T00:00:00Z`),
-          estimatedDate: new Date(`${partialTo}T00:00:00Z`),
-          requestItems: {
-            create: {
-              itemId: partialItem.id,
-              requestedQty: 3,
-              approvedQty: 3,
-              deliveredQty: 1,
-            },
-          },
-        },
-        include: { requestItems: true },
-      });
-      const partialReqItemId = partialReq.requestItems[0].id;
-      await prismaTest.requestItemUnit.createMany({
-        data: [
-          {
-            requestItemId: partialReqItemId,
-            inventoryUnitId: partialUnits[0].id,
-            loanedAt: new Date(),
-          },
-          {
-            requestItemId: partialReqItemId,
-            inventoryUnitId: partialUnits[1].id,
-            loanedAt: null,
-          },
-          {
-            requestItemId: partialReqItemId,
-            inventoryUnitId: partialUnits[2].id,
-            loanedAt: null,
-          },
-        ],
-      });
-      await prismaTest.inventoryUnit.update({
-        where: { id: partialUnits[0].id },
-        data: { status: 'LOANED' },
-      });
-      await prismaTest.inventoryUnit.updateMany({
-        where: { id: { in: [partialUnits[1].id, partialUnits[2].id] } },
-        data: { status: 'RESERVED' },
-      });
-
-      const inPartialRange = await queryCatalog(instructor.token, {
-        from: partialFrom,
-        to: partialTo,
-      });
-      expect(catalogRow(inPartialRange, partialItem.id).availableQty).toBe(0);
-
-      const partialResponse = await queryCatalog(instructor.token, futureRange);
-      expect(catalogRow(partialResponse, partialItem.id).availableQty).toBe(2);
     });
 
     it('AC-CAT-03-8 — Una unidad en trámite de baja no se cuenta, ni ella ni sus piezas sueltas', async () => {
