@@ -117,7 +117,7 @@ describe('Módulo 03 — Ambientes', () => {
       const unitResponse = await request(app)
         .post('/api/inventory')
         .set('Authorization', token)
-        .send({ itemId: item.id, environmentId });
+        .send({ itemId: item.id, serialNumber: 'SN-ENV-01', environmentId });
       expect(unitResponse.status).toBe(201);
       expect(unitResponse.body.data.unit.environmentId).toBe(environmentId);
     });
@@ -199,7 +199,7 @@ describe('Módulo 03 — Ambientes', () => {
       const unitResponse = await request(app)
         .post('/api/inventory')
         .set('Authorization', adminToken)
-        .send({ itemId: item.id, environmentId: selected.id });
+        .send({ itemId: item.id, serialNumber: 'SN-ENV-02', environmentId: selected.id });
       expect(unitResponse.status).toBe(201);
       expect(unitResponse.body.data.unit.environmentId).toBe(selected.id);
     });
@@ -308,7 +308,7 @@ describe('Módulo 03 — Ambientes', () => {
       const unitResponse = await request(app)
         .post('/api/inventory')
         .set('Authorization', token)
-        .send({ itemId: item.id });
+        .send({ itemId: item.id, serialNumber: 'SN-ENV-03' });
       expect(unitResponse.status).toBe(201);
       expect(unitResponse.body.data.unit.environmentId).toBe(base.id);
     });
