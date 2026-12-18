@@ -128,7 +128,7 @@ describe('Request endpoints', () => {
         .send({
           environmentId: environment.id,
           shift: 'MORNING',
-          estimatedDate: '2026-07-10',
+          estimatedDate: '2027-01-10',
           observations: 'Solicitud de prueba',
           items: [{ itemId: item.id, requestedQty: 2 }],
         });
