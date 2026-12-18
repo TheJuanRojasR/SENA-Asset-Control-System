@@ -322,6 +322,7 @@ describe('Inventory endpoints', () => {
           serialNumber: 'LAPTOP-001-001',
           status: 'AVAILABLE',
           physicalState: 'OPERATIVO',
+          ownership: 'DONATED',
         },
       });
 
