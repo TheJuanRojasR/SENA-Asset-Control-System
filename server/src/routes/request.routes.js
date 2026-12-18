@@ -16,7 +16,12 @@ const router = Router();
 
 router.use(authenticate);
 
-router.post('/', authorize('INSTRUCTOR'), validateBody(createRequestSchema), requestController.create);
+router.post(
+  '/',
+  authorize('INSTRUCTOR'),
+  validateBody(createRequestSchema),
+  requestController.create
+);
 router.get(
   '/',
   authorize('ADMIN', 'INSTRUCTOR'),
@@ -71,7 +76,7 @@ router.put(
 );
 router.delete(
   '/:id',
-  authorize('INSTRUCTOR'),
+  authorize('ADMIN', 'INSTRUCTOR'),
   validateRequest(requestIdParamSchema),
   requestController.cancel
 );
