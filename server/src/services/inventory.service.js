@@ -23,6 +23,13 @@ export const inventoryService = {
     }
 
     let environmentId = data.environmentId;
+
+    // RN-CTX-08 / AC-INV-11-1: la ubicación de una unidad nueva es el Ambiente 104.
+    if (!environmentId) {
+      const baseEnvironment = await environmentRepository.findByCode('104');
+      if (baseEnvironment) environmentId = baseEnvironment.id;
+    }
+
     if (environmentId) {
       const environment = await environmentRepository.findById(environmentId);
       if (!environment) {
@@ -32,12 +39,6 @@ export const inventoryService = {
           'ENVIRONMENT_NOT_FOUND'
         );
       }
-    } else {
-      // RN-CTX-08: toda unidad tiene ubicación obligatoria; la de una unidad nueva es el
-      // Ambiente 104 (código '104' del seed). Si la instalación no lo tiene, se conserva el
-      // comportamiento anterior (sin ubicación) para no romper el alta existente.
-      const baseEnvironment = await environmentRepository.findByCode('104');
-      if (baseEnvironment) environmentId = baseEnvironment.id;
     }
 
     const serialNumber = data.serialNumber;
@@ -119,6 +120,15 @@ export const inventoryService = {
     const existing = await inventoryRepository.findById(id);
     if (!existing) {
       throw new AppError('Unidad no encontrada', HTTP_STATUS.NOT_FOUND, 'INVENTORY_UNIT_NOT_FOUND');
+    }
+
+    // RN-INV-42 / AC-INV-12-1/3: a mantenimiento solo se envía un equipo CON_FALLA.
+    if (data.physicalState === 'EN_MANTENIMIENTO' && existing.physicalState !== 'CON_FALLA') {
+      throw new AppError(
+        'Solo un equipo con falla se envía a mantenimiento',
+        HTTP_STATUS.CONFLICT,
+        'INVALID_MAINTENANCE_STATE'
+      );
     }
 
     if (data.environmentId) {
