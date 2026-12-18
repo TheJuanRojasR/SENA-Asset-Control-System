@@ -546,6 +546,19 @@ describe('Auth endpoints', () => {
     });
   });
 
+  describe('AC-AUTH-04-2 — Sin token', () => {
+    it('AC-AUTH-04-2 — GET /api/auth/me sin cabecera Authorization responde 401 y el cuerpo no revela datos del usuario', async () => {
+      const response = await request(app).get('/api/auth/me');
+
+      expect(response.status).toBe(401);
+      expect(response.body.user).toBeUndefined();
+      expect(response.body.data).toBeUndefined();
+      expect(JSON.stringify(response.body)).not.toMatch(
+        /admin@sena\.edu\.co|Admin Test|passwordHash/i
+      );
+    });
+  });
+
   describe('AC-AUTH-04-4 — Token expirado', () => {
     it('AC-AUTH-04-4 — un token vencido responde 401 TOKEN_EXPIRED', async () => {
       const user = await prismaTest.user.findFirst({ where: { email: 'admin@sena.edu.co' } });
