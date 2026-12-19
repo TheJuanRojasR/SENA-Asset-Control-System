@@ -2741,4 +2741,70 @@ describe('Inventory endpoints', () => {
       expect(stored.physicalState).toBe('CON_FALLA');
     });
   });
+
+  describe('findActiveLoan — exclusión de asignaciones perdidas o liberadas', () => {
+    const createAssignment = async (unitId, extraData) => {
+      const req = await prismaTest.request.create({
+        data: {
+          code: `SOL-HOLD-${unitId}-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+          requesterId: instructor.id,
+          environmentId: environment.id,
+          status: 'DELIVERED',
+        },
+      });
+      const reqItem = await prismaTest.requestItem.create({
+        data: {
+          requestId: req.id,
+          itemId: item.id,
+          requestedQty: 1,
+        },
+      });
+      return prismaTest.requestItemUnit.create({
+        data: {
+          requestItemId: reqItem.id,
+          inventoryUnitId: unitId,
+          loanedAt: new Date(),
+          ...extraData,
+        },
+      });
+    };
+
+    it('no reporta como tenedor una asignación marcada como perdida o liberada', async () => {
+      const lostUnit = await prismaTest.inventoryUnit.create({
+        data: {
+          itemId: item.id,
+          serialNumber: 'HOLD-LOST-001',
+          ownership: 'SENA',
+          environmentId: environment.id,
+          status: 'AVAILABLE',
+          physicalState: 'OPERATIVO',
+        },
+      });
+      const releasedUnit = await prismaTest.inventoryUnit.create({
+        data: {
+          itemId: item.id,
+          serialNumber: 'HOLD-REL-001',
+          ownership: 'SENA',
+          environmentId: environment.id,
+          status: 'AVAILABLE',
+          physicalState: 'OPERATIVO',
+        },
+      });
+
+      await createAssignment(lostUnit.id, { lostAt: new Date(), lostReason: 'Extravío' });
+      await createAssignment(releasedUnit.id, { releasedAt: new Date() });
+
+      const lostResponse = await request(app)
+        .get(`/api/inventory/${lostUnit.id}`)
+        .set('Authorization', authHeader(admin));
+      expect(lostResponse.status).toBe(200);
+      expect(lostResponse.body.data.unit.holder).toBeNull();
+
+      const releasedResponse = await request(app)
+        .get(`/api/inventory/${releasedUnit.id}`)
+        .set('Authorization', authHeader(admin));
+      expect(releasedResponse.status).toBe(200);
+      expect(releasedResponse.body.data.unit.holder).toBeNull();
+    });
+  });
 });
